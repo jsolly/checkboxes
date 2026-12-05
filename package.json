@@ -18,7 +18,7 @@
 		"check:ts": "astro check --config config/app/astro.ts --minimumSeverity warning --minimumFailingSeverity warning && tsc -p config/typescript/assets.json",
 		"check:knip": "knip --config config/quality/knip.json",
 		"check:md": "bash scripts/lint-md.sh",
-		"check:yaml": "uvx yamllint@1.38.0 -c config/quality/yamllint.yaml -s .",
+		"check:yaml": "bash gate/run-pinned.sh uv -- uvx yamllint@1.38.0 -c config/quality/yamllint.yaml -s .",
 		"generate-stats": "tsx src/utils/generate-stats.ts",
 		"worktree:init": "bash scripts/worktree-init.sh && bash scripts/setup-agent-environment.sh",
 		"test": "tsx --test --test-reporter=dot \"tests/**/*.test.ts\" && npm run test:assets && bash scripts/repo-python.sh scripts/test-osv-dispositions.py && npm run test:hooks && npm run test:stats",

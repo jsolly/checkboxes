@@ -5,7 +5,9 @@
 # denies the command; .cursor/hooks.json sets failClosed so a crash does too.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+here="${BASH_SOURCE[0]}"
+[[ "$here" == */* ]] || here="./$here"
+ROOT="$(CDPATH='' cd -- "${here%/*}/.." && pwd -P)"
 cd "$ROOT"
 # shellcheck source=gate/gate-lib.sh
 source "$ROOT/gate/gate-lib.sh"
@@ -111,6 +113,9 @@ PY
 
 scan_commit() {
   local gl tree blob numstat added deleted path unread=""
+  # The pinned gitleaks comes from setup's pinned-tools record, never from the version manager or
+  # its shims. Its refusal names the fix on stderr; stdout stays the permission JSON.
+  gate_use_pinned_tools gitleaks || deny "commit" "pinned gitleaks is not available"
   gl="$(gate_gitleaks_bin)" || deny "commit" "pinned gitleaks is not available"
   blob="$(printf '* diff\n' | git hash-object -w --stdin)" || deny "commit" "scanner failed closed"
   tree="$(printf '100644 blob %s\t.gitattributes\n' "$blob" | git mktree)" || deny "commit" "scanner failed closed"
@@ -133,6 +138,9 @@ scan_commit() {
 
 scan_push() {
   local gl range="HEAD"
+  # The pinned gitleaks comes from setup's pinned-tools record, never from the version manager or
+  # its shims. Its refusal names the fix on stderr; stdout stays the permission JSON.
+  gate_use_pinned_tools gitleaks || deny "push" "pinned gitleaks is not available"
   gl="$(gate_gitleaks_bin)" || deny "push" "pinned gitleaks is not available"
   if git rev-parse --verify --quiet refs/remotes/origin/main >/dev/null; then
     range="refs/remotes/origin/main..HEAD"

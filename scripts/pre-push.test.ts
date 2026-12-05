@@ -10,7 +10,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { test as it } from "vitest";
 
 it("pre-push scans outgoing commits for secrets without dependency scanners or probes", () => {
@@ -56,6 +56,26 @@ it("pre-push scans outgoing commits for secrets without dependency scanners or p
 			/^GATE_GITLEAKS_VERSION="?([^"\n]+)"?$/mu,
 		)?.[1];
 		assert.ok(pin);
+		// The pins and the setup record that put the fixture's bin first on PATH
+		// (gate_use_pinned_tools).
+		const miseToml = `[tools]\ngitleaks = "${pin}"\n`;
+		const miseLock = `[[tools.gitleaks]]\nversion = "${pin}"\nbackend = "aqua:gitleaks/gitleaks"\n`;
+		writeFileSync(join(root, ".mise.toml"), miseToml);
+		writeFileSync(join(root, "mise.lock"), miseLock);
+		// The fixture library pins the bytes of whichever scanner the test put in bin.
+		const pinScanner = () => {
+			const digest = createHash("sha256")
+				.update(readFileSync(join(bin, "gitleaks")))
+				.digest("hex");
+			const lib = join(root, "gate/gate-lib.sh");
+			writeFileSync(
+				lib,
+				readFileSync(lib, "utf8").replace(
+					/^(GATE_GITLEAKS_BIN_SHA256_[A-Z0-9_]+)=[0-9a-f]{64}$/gmu,
+					`$1=${digest}`,
+				),
+			);
+		};
 		writeFileSync(
 			join(bin, "gitleaks"),
 			`#!/bin/sh
@@ -97,6 +117,16 @@ exit "\${SECRET_EXIT:-0}"
 			return result.stdout.trim();
 		};
 		git("init", "-q");
+		pinScanner();
+		const record = join(
+			root,
+			".git/pinned-tools",
+			createHash("sha256")
+				.update(miseToml + miseLock)
+				.digest("hex"),
+		);
+		mkdirSync(dirname(record), { recursive: true });
+		writeFileSync(record, `${bin}\n`);
 		git("add", ".");
 		git("commit", "-qm", "base");
 		const base = git("rev-parse", "HEAD");
@@ -174,6 +204,7 @@ exit "\${SECRET_EXIT:-0}"
 		assert.equal(scanner.status, 0, scanner.stderr);
 		assert.ok(isAbsolute(scanner.stdout.trim()));
 		copyFileSync(scanner.stdout.trim(), join(bin, "gitleaks"));
+		pinScanner();
 		const token = [
 			"ghp",
 			createHash("sha256")

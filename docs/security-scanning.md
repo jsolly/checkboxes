@@ -1,8 +1,9 @@
 # Repository security checks
 
 CI and standalone use run the same OSV check:
-`scripts/security-scanners.sh osv`. It resolves the pinned osv-scanner 2.7.1
-binary and judges `package-lock.json`. Pre-push runs ranged gitleaks only;
+`scripts/security-scanners.sh osv`. It runs the osv-scanner that `mise.lock`
+pins, from the install directory repository setup (or CI's
+`scripts/check-mise-installs.sh`) recorded, and judges `package-lock.json`. Pre-push runs ranged gitleaks only;
 Semgrep and OSV are required in PR CI. Staged gitleaks, zizmor and cfn-lint stay
 in the commit gate. CI runs these scanners on pull requests.
 The required `ci` job waits for their

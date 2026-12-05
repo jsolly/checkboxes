@@ -12,7 +12,6 @@ import argparse
 from datetime import date, datetime
 import hashlib
 import json
-import re
 import subprocess
 import sys
 import tempfile
@@ -20,7 +19,6 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 
-OSV_VERSION = '2.7.1'
 ROOT = Path(__file__).resolve().parent.parent
 
 # Recorded 2026-11-10. deepmerge 4.3.1 has no patched release. The date is the
@@ -151,9 +149,6 @@ def scanner_command(scanner: str, root: Path, config: Path) -> list[str]:
 
 def scan(scanner: str, root: Path, *, today: date | None = None) -> tuple[int, int]:
     today = today or datetime.now(ZoneInfo('America/New_York')).date()
-    version = subprocess.check_output([scanner, '--version'], text=True)
-    if not re.search(rf'\b{re.escape(OSV_VERSION)}\b', version):
-        raise OSVError(f'osv-scanner {OSV_VERSION} is required')
     lock = root / 'package-lock.json'
     packages = json.loads(lock.read_text())['packages']
     with tempfile.TemporaryDirectory(prefix='checkboxes-osv-policy-') as directory:
