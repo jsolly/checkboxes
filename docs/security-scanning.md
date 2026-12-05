@@ -1,8 +1,9 @@
 # Repository security checks
 
 CI and standalone use run the same OSV check:
-`scripts/security-scanners.sh osv`. It resolves the pinned osv-scanner 2.7.1
-binary and judges `package-lock.json`. Pre-push runs ranged gitleaks only;
+`scripts/security-scanners.sh osv`. It runs the osv-scanner that `mise.lock`
+pins, from the install directory repository setup (or CI's
+`scripts/check-mise-installs.sh`) recorded, and judges `package-lock.json`. Pre-push runs ranged gitleaks only;
 Semgrep and OSV are required in PR CI. Staged gitleaks, zizmor and cfn-lint stay
 in the commit gate. CI runs these scanners on pull requests.
 The required `ci` job waits for their
@@ -81,8 +82,11 @@ the parent when only that parent needs them.
 | brace-expansion | 5.0.9 | 5.0.12 | Override floor `>=5.0.12`, inside minimatch's requested range. |
 | devalue | 5.8.1 | 5.9.4 and Astro's 6.0.3 | Scope the `>=5.9.4 <6` floor to Svelte; preserve Astro's required major. |
 | fast-uri | 4.1.4 | 3.1.9 | Override `^3.1.9`. Ajv requests `^3.0.1`; the old floor had floated to a vulnerable 4.x. |
-| glob | 13.0.6 | 14.0.3 | Override `>=14.0.2`. `@vercel/nft` still requests `^13`. |
-| minimatch | 10.2.5 | 11.0.4 | Override `>=11.0.1`. glob 14 requires 11. |
+| glob | 13.0.6 | 14.0.6 | Override `>=14.0.2`. `@vercel/nft` still requests `^13`. 14.0.6 fixes two advisories published after 14.0.4. |
+| minimatch | 10.2.5 | 11.0.10 | Override `>=11.0.1`. glob 14 requires 11. 11.0.10 was installed past the seven-day minimum, a one-time exception John approved on 5 December 2026: 11.0.6 to 11.0.9 carry GHSA-3924-r96c-gp9w and 11.0.10 was five days old. |
+| cross-spawn | 7.0.6 | 7.1.2 | In-range refresh; execa (through `@vercel/cli-exec`) requests `^7.0.3`. Installed past the seven-day minimum under the same one-time exception: the fix for GHSA-w3gc-668g-rf8f (7.1.1) was under seven days old. |
+| tar | 7.5.22 | 8.0.2 | Override `>=7.5.11`. `@mapbox/node-pre-gyp` (through `@vercel/nft`) requests `^7.4.0`; no tar 7 release fixes the advisories. |
+| ws | 8.21.0 | 8.23.1 | In-range refresh. |
 | katex | 0.16.47 | 0.18.10 | Scoped override on micromark-extension-math, which still requests `^0.16.0`. 0.18.11 is deprecated. |
 | smol-toml | 1.7.0 and 1.8.0 | 1.9.1 | Override `^1.9.0`. Astro already resolved 1.9.1. |
 | source-map-js | 1.2.1 | 1.2.2 | In-range lockfile refresh. Parents request `^1.2.1` or `^1.0.1`. |
@@ -96,8 +100,17 @@ cron schema in `dist/utils/validation.js`: `z.object`, `z.string().regex` and
 one, the package resolves `zod@4.6.7`, and `node node_modules/@vercel/config/dist/cli.js validate`
 completes for this repo's `vercel.ts`. `@typescript-eslint/typescript-estree`
 calls `minimatch(file, pattern, { dot: true })`, which still returns a boolean
-on 11.0.4. `@vercel/nft` calls `glob()` with `mark`, `ignore`, `dot` and
-`nodir`, including an extglob, and glob 14.0.3 returns the matches.
+on 11.0.10. `@vercel/nft` calls `glob()` with `mark`, `ignore`, `dot` and
+`nodir`, including an extglob, and glob 14.0.6 returns the matches.
+tar 8 changes its API. node-pre-gyp's `install` pipes a download into
+`extract()` without a file, which tar 8 answers with a rejected Promise instead
+of a writable stream, and its `package` passes a callback to `create()`, which
+tar 8 never calls. Both commands fail with tar 8. `testpackage` extracts from a
+file and still works. Nothing here runs those commands: `@vercel/nft` loads
+node-pre-gyp's entry module, `log`, `versioning`, `napi` and `pre-binding`,
+none of which load tar, and no installed package runs node-pre-gyp at install
+time. A future native dependency that runs `node-pre-gyp install` needs this
+override revisited.
 
 ## Reviewed dispositions
 

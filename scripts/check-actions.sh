@@ -14,7 +14,9 @@
 set -euo pipefail
 unset SHELLCHECK_OPTS
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+here="${BASH_SOURCE[0]}"
+[[ "$here" == */* ]] || here="./$here"
+ROOT="$(CDPATH='' cd -- "${here%/*}/.." && pwd)"
 cd "$ROOT"
 # actionlint lints the nearest ancestor holding both, so anywhere else it would lint a parent repo.
 if [[ ! -d .github/workflows || ! -e .git ]]; then

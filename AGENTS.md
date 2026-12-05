@@ -43,7 +43,7 @@ gallery UI dependencies. React/Vue/etc packages serve those retained demos.
 ## Commands
 
 ```shell
-npm install
+bash scripts/setup-agent-environment.sh # pinned tools, hooks, npm ci; run the export PATH line it prints
 npm run dev
 npm run build
 npm run preview
@@ -86,7 +86,9 @@ Vercel Git deployment and the existing PR CI checks remain unchanged.
 record its URL. Missing, failed, cancelled, skipped or timed-out runs are not
 success. If the automatic trigger is missing, dispatch the workflow on `main`
 with the full expected release SHA and a unique request ID, then follow that
-specific run. Preserve `production-smoke-artifacts/` diagnostics when a check fails.
+specific run. The workflow runs the release's own `scripts/check-mise-installs.sh`, so
+a dispatch works only for releases from 2026-12-05 onward that contain it.
+Preserve `production-smoke-artifacts/` diagnostics when a check fails.
 
 ## Verified-tree CI
 
@@ -135,5 +137,8 @@ and a separate verified PR in each affected repository.
 
 Use this repository's AGENTS.md and [development guide](docs/development.md).
 Run its reviewed `scripts/setup-agent-environment.sh` for pinned tools and hooks.
+Locally only setup runs mise, and CI only through mise-action; everything else
+runs the recorded tools
+([pinned tools](docs/development.md#pinned-tools)).
 No private configuration repo, external instruction import or global skill is
 required. Optional personal skills do not change this repository's authority.

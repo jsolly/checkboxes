@@ -50,10 +50,23 @@ jobs:
         run: |
           [[ "$PRODUCTION_SMOKE_RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
           git merge-base --is-ancestor "$PRODUCTION_SMOKE_RELEASE_SHA" origin/main
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      # Installs the pinned Node from .mise.toml and mise.lock.
+      - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
         with:
-          node-version-file: .nvmrc
-          cache: npm
+          version: 2026.9.12
+          # Tools run from their install directories (export_path), never a shim.
+          add_shims_to_path: false
+          # A restored tool cache is unverified, so every run installs from the locked releases.
+          cache: false
+          install_args: node
+      # mise-action exports MISE_GITHUB_TOKEN to every later step; the next step clears it before any
+      # later step runs repository scripts. mise-action itself evaluates the checked-out .mise.toml while
+      # the job token is set (on a fork PR, the fork's file), so never give a job that runs it a write
+      # scope or id-token: write.
+      - name: Clear mise's GitHub token
+        run: echo "MISE_GITHUB_TOKEN=" >> "$GITHUB_ENV"
+      - name: Pinned tools resolve to their install directories
+        run: bash scripts/check-mise-installs.sh node
       - run: npm ci
       # TEMPORARY: --with-deps removed. On 2026-11-11 apt on the arm runner could not reach
       # ports.ubuntu.com. Restore `--with-deps` when the mirror resolves again:

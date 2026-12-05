@@ -7,7 +7,7 @@
 set -euo pipefail
 
 # shellcheck source=/dev/null
-_repo_owned_gate_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+_repo_owned_gate_root="$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 source "$_repo_owned_gate_root/gate/gate-lib.sh"
 # Gate the tree being committed, not this copy's: under an absolute core.hooksPath (Claude
 # desktop worktrees) this re-execs the committing tree's own hook; it sets ROOT and cd's.
@@ -22,6 +22,9 @@ case "${1:-pre-commit}" in
       echo "✗ pre-push hook expects git's ref list on stdin" >&2
       exit 1
     fi
+    # The pinned gitleaks comes from setup's pinned-tools record, never from the version manager or
+    # its shims.
+    gate_use_pinned_tools gitleaks
     gl="$(gate_gitleaks_bin)"
     while IFS=' ' read -r _local_ref local_sha _remote_ref remote_sha; do
       [[ -n "${local_sha:-}" ]] || continue
@@ -60,9 +63,12 @@ case "${1:-pre-commit}" in
     ;;
 esac
 
+# Put the repo-pinned tools (.mise.toml, mise.lock) first on PATH from setup's pinned-tools record,
+# before the staged gitleaks scan needs gitleaks. No version-manager call and no shim: a shims
+# directory on PATH, a missing record or a tool at another version stops the gate with its fix.
+gate_use_pinned_tools node uv gitleaks
 gate_begin_commit "checkboxes"    # staged gitleaks; md-lint; doc-only fast path; skip on merge/amend; banner; ERR trap
 run_step "bash floor" gate_check_bash_floor   # every Bash entrypoint refuses Bash < 5
-gate_require_node                 # enforce the pinned Node (.nvmrc), not whatever's on PATH
 
 # Claude Duet cloud sessions ship no test browser: they set PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD
 # and block Playwright's download host (harness-improvements Todoist task 6j3qXFvGP5QhCRP5

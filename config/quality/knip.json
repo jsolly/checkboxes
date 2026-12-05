@@ -13,7 +13,6 @@
 		"tests/**/*.ts"
 	],
 	"ignore": ["src/vendor/**"],
-	"ignoreBinaries": ["uvx"],
 	"ignoreDependencies": ["markdownlint-cli2"],
 	"astro": {
 		"config": ["config/app/astro.ts"]

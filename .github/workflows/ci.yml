@@ -56,11 +56,23 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # The release URL and archive checksum are mise.lock's gitleaks entry for this job's runner
+          # (linux-arm64), read with awk, so the pin lives in one place and no repository code runs first.
+          locked="$(awk -v entry='[tools.gitleaks."platforms.linux-arm64"]' '
+            $0 == entry { inside = 1; seen++; next }
+            /^\[/ { inside = 0 }
+            inside && sub(/^url = "/, "") && sub(/"$/, "") { url = $0 }
+            inside && sub(/^checksum = "sha256:/, "") && sub(/"$/, "") { sum = $0 }
+            END { if (seen == 1) print url, sum }
+          ' mise.lock)"
+          read -r url checksum <<<"$locked" || true
+          if [[ "$url" != https://github.com/gitleaks/gitleaks/releases/download/* || ! "$checksum" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "✗ mise.lock needs exactly one gitleaks linux-arm64 entry with a release url and a sha256 checksum. Fix: restore that entry in mise.lock" >&2
+            exit 1
+          fi
           tmp=$(mktemp -d)
-          curl --fail --location --silent --show-error \
-            https://github.com/gitleaks/gitleaks/releases/download/v8.24.2/gitleaks_8.24.2_linux_arm64.tar.gz \
-            --output "$tmp/gitleaks.tar.gz"
-          echo "574a6d52573c61173add7ddb5e3cc68c0e82cb0735818a1eeb9a0a2de1643fbc  $tmp/gitleaks.tar.gz" | sha256sum --check
+          curl --fail --location --silent --show-error "$url" --output "$tmp/gitleaks.tar.gz"
+          echo "$checksum  $tmp/gitleaks.tar.gz" | sha256sum --check
           tar -xzf "$tmp/gitleaks.tar.gz" -C "$tmp"
           sudo install -m 755 "$tmp/gitleaks" /usr/local/bin/gitleaks
           if [[ "$GITHUB_REF" != refs/heads/main ]]; then
@@ -131,16 +143,26 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/ci-verified-tree.sh
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      # Installs the tools the gate runs from .mise.toml and mise.lock at their locked versions.
+      - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
         if: steps.verified-tree.outputs.run_full != 'false'
         with:
-          node-version-file: .nvmrc
-          cache: npm
-      - uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
+          version: 2026.9.12
+          # Tools run from their install directories (export_path), never a shim.
+          add_shims_to_path: false
+          # A restored tool cache is unverified, so every run installs from the locked releases.
+          cache: false
+          install_args: node uv gitleaks zizmor
+      # mise-action exports MISE_GITHUB_TOKEN to every later step; the next step clears it before any
+      # later step runs repository scripts. mise-action itself evaluates the checked-out .mise.toml while
+      # the job token is set (on a fork PR, the fork's file), so never give a job that runs it a write
+      # scope or id-token: write.
+      - name: Clear mise's GitHub token
         if: steps.verified-tree.outputs.run_full != 'false'
-        with:
-          version: "0.12.22"
-          enable-cache: false
+        run: echo "MISE_GITHUB_TOKEN=" >> "$GITHUB_ENV"
+      - name: Pinned tools resolve to their install directories
+        if: steps.verified-tree.outputs.run_full != 'false'
+        run: bash scripts/check-mise-installs.sh node uv gitleaks zizmor
       - run: npm ci
         if: steps.verified-tree.outputs.run_full != 'false'
       # TEMPORARY: --with-deps removed. On 2026-11-11 apt on the arm runner could not reach
@@ -187,6 +209,22 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
+        with:
+          version: 2026.9.12
+          # Tools run from their install directories (export_path), never a shim.
+          add_shims_to_path: false
+          # A restored tool cache is unverified, so every run installs from the locked releases.
+          cache: false
+          install_args: gitleaks
+      # mise-action exports MISE_GITHUB_TOKEN to every later step; the next step clears it before any
+      # later step runs repository scripts. mise-action itself evaluates the checked-out .mise.toml while
+      # the job token is set (on a fork PR, the fork's file), so never give a job that runs it a write
+      # scope or id-token: write.
+      - name: Clear mise's GitHub token
+        run: echo "MISE_GITHUB_TOKEN=" >> "$GITHUB_ENV"
+      - name: Pinned tools resolve to their install directories
+        run: bash scripts/check-mise-installs.sh gitleaks
       - name: Scan commits added to the base branch
         run: bash scripts/security-scanners.sh gitleaks-range
 
@@ -204,11 +242,23 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Install pinned uv
-        uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
+      # uv installs the pinned Semgrep CLI.
+      - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
         with:
-          version: "0.12.22"
-          enable-cache: false
+          version: 2026.9.12
+          # Tools run from their install directories (export_path), never a shim.
+          add_shims_to_path: false
+          # A restored tool cache is unverified, so every run installs from the locked releases.
+          cache: false
+          install_args: uv
+      # mise-action exports MISE_GITHUB_TOKEN to every later step; the next step clears it before any
+      # later step runs repository scripts. mise-action itself evaluates the checked-out .mise.toml while
+      # the job token is set (on a fork PR, the fork's file), so never give a job that runs it a write
+      # scope or id-token: write.
+      - name: Clear mise's GitHub token
+        run: echo "MISE_GITHUB_TOKEN=" >> "$GITHUB_ENV"
+      - name: Pinned tools resolve to their install directories
+        run: bash scripts/check-mise-installs.sh uv
       - name: Semgrep p/default
         run: bash scripts/security-scanners.sh semgrep
 
@@ -226,6 +276,22 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
+        with:
+          version: 2026.9.12
+          # Tools run from their install directories (export_path), never a shim.
+          add_shims_to_path: false
+          # A restored tool cache is unverified, so every run installs from the locked releases.
+          cache: false
+          install_args: osv-scanner
+      # mise-action exports MISE_GITHUB_TOKEN to every later step; the next step clears it before any
+      # later step runs repository scripts. mise-action itself evaluates the checked-out .mise.toml while
+      # the job token is set (on a fork PR, the fork's file), so never give a job that runs it a write
+      # scope or id-token: write.
+      - name: Clear mise's GitHub token
+        run: echo "MISE_GITHUB_TOKEN=" >> "$GITHUB_ENV"
+      - name: Pinned tools resolve to their install directories
+        run: bash scripts/check-mise-installs.sh osv-scanner
       - name: Scan package-lock.json
         run: bash scripts/security-scanners.sh osv
 
@@ -243,6 +309,22 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
+        with:
+          version: 2026.9.12
+          # Tools run from their install directories (export_path), never a shim.
+          add_shims_to_path: false
+          # A restored tool cache is unverified, so every run installs from the locked releases.
+          cache: false
+          install_args: zizmor
+      # mise-action exports MISE_GITHUB_TOKEN to every later step; the next step clears it before any
+      # later step runs repository scripts. mise-action itself evaluates the checked-out .mise.toml while
+      # the job token is set (on a fork PR, the fork's file), so never give a job that runs it a write
+      # scope or id-token: write.
+      - name: Clear mise's GitHub token
+        run: echo "MISE_GITHUB_TOKEN=" >> "$GITHUB_ENV"
+      - name: Pinned tools resolve to their install directories
+        run: bash scripts/check-mise-installs.sh zizmor
       - name: Offline GitHub Actions audit
         run: bash scripts/security-scanners.sh zizmor
 
@@ -260,11 +342,23 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Install pinned uv
-        uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
+      # uv runs the pinned cfn-lint.
+      - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
         with:
-          version: "0.12.22"
-          enable-cache: false
+          version: 2026.9.12
+          # Tools run from their install directories (export_path), never a shim.
+          add_shims_to_path: false
+          # A restored tool cache is unverified, so every run installs from the locked releases.
+          cache: false
+          install_args: uv
+      # mise-action exports MISE_GITHUB_TOKEN to every later step; the next step clears it before any
+      # later step runs repository scripts. mise-action itself evaluates the checked-out .mise.toml while
+      # the job token is set (on a fork PR, the fork's file), so never give a job that runs it a write
+      # scope or id-token: write.
+      - name: Clear mise's GitHub token
+        run: echo "MISE_GITHUB_TOKEN=" >> "$GITHUB_ENV"
+      - name: Pinned tools resolve to their install directories
+        run: bash scripts/check-mise-installs.sh uv
       - name: Lint the static media template
         run: bash scripts/security-scanners.sh cfn-lint
 
