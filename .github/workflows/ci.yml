@@ -56,24 +56,39 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # The release URL and archive checksum are mise.lock's gitleaks entry for this job's runner
-          # (linux-arm64), read with awk, so the pin lives in one place and no repository code runs first.
+          # The version, release URL and archive checksum are mise.lock's gitleaks entry for this job's
+          # runner (linux-arm64), and the binary hash is gate/gate-lib.sh's, each read with awk, so every
+          # pin lives in one place and no repository code runs first.
           locked="$(awk -v entry='[tools.gitleaks."platforms.linux-arm64"]' '
+            $0 == "[[tools.gitleaks]]" { tool = 1; tools++; next }
             $0 == entry { inside = 1; seen++; next }
-            /^\[/ { inside = 0 }
+            /^\[/ { inside = 0; tool = 0 }
+            tool && sub(/^version = "/, "") && sub(/"$/, "") { version = $0 }
             inside && sub(/^url = "/, "") && sub(/"$/, "") { url = $0 }
             inside && sub(/^checksum = "sha256:/, "") && sub(/"$/, "") { sum = $0 }
-            END { if (seen == 1) print url, sum }
+            END { if (tools == 1 && seen == 1) print version, url, sum }
           ' mise.lock)"
-          read -r url checksum <<<"$locked" || true
-          if [[ "$url" != https://github.com/gitleaks/gitleaks/releases/download/* || ! "$checksum" =~ ^[0-9a-f]{64}$ ]]; then
-            echo "✗ mise.lock needs exactly one gitleaks linux-arm64 entry with a release url and a sha256 checksum. Fix: restore that entry in mise.lock" >&2
+          read -r version url checksum <<<"$locked" || true
+          # Only the official release archive of the locked version, compared as one literal string: a
+          # dot-segment or any other URL (curl would normalise ../ to reach another repository) is refused.
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ||
+            "$url" != "https://github.com/gitleaks/gitleaks/releases/download/v$version/gitleaks_${version}_linux_arm64.tar.gz" ||
+            ! "$checksum" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "✗ mise.lock needs exactly one gitleaks entry and one linux-arm64 build of it, whose url is that version's official release archive and whose checksum is sha256. Fix: restore that entry in mise.lock" >&2
+            exit 1
+          fi
+          binary="$(awk -F= '$1 == "GATE_GITLEAKS_BIN_SHA256_LINUX_ARM64" { sum = $2; n++ } END { if (n == 1) print sum }' gate/gate-lib.sh)"
+          if [[ ! "$binary" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "✗ gate/gate-lib.sh needs exactly one GATE_GITLEAKS_BIN_SHA256_LINUX_ARM64 sha256. Fix: restore it" >&2
             exit 1
           fi
           tmp=$(mktemp -d)
           curl --fail --location --silent --show-error "$url" --output "$tmp/gitleaks.tar.gz"
-          echo "$checksum  $tmp/gitleaks.tar.gz" | sha256sum --check
+          echo "$checksum  $tmp/gitleaks.tar.gz" | /usr/bin/sha256sum --check
           tar -xzf "$tmp/gitleaks.tar.gz" -C "$tmp"
+          # The archive checksum comes from mise.lock; the binary must also be the release the local gate
+          # accepts, so a relock alone cannot change the scanner CI runs.
+          echo "$binary  $tmp/gitleaks" | /usr/bin/sha256sum --check
           sudo install -m 755 "$tmp/gitleaks" /usr/local/bin/gitleaks
           if [[ "$GITHUB_REF" != refs/heads/main ]]; then
             range="refs/remotes/origin/main..HEAD" # a PR, or a dispatch elsewhere: all it adds to main

@@ -50,7 +50,9 @@ Setup refuses a shims directory or a `~` entry on PATH before it runs anything
 from PATH, installs the hooks, then runs `mise install --locked` and asks
 `mise bin-paths` for each tool's install directory. It checks that each
 directory holds the tool at its locked version, and checks gitleaks against its
-pinned SHA-256 before it runs. It writes the directories, one per line, to
+pinned SHA-256 before it runs. It refuses a directory whose name holds a
+control character (a carriage return included), `:`, `"`, `$`, a backtick or
+`\`. It writes the directories, one per line, to
 `<git common dir>/pinned-tools/<digest>`. The digest is the SHA-256 of
 `.mise.toml` followed by `mise.lock`. Every worktree of the clone shares the
 record, and a pin change needs setup again.
@@ -87,6 +89,12 @@ version, then records those directories as setup does, so CI's gate and scanner
 jobs run them through `gate_use_pinned_tools` too. Setup and that script write
 the record through one function, `gate_write_pinned_tools_record`. Production
 smoke installs Node the same way.
+
+CI's range secrets scan runs in the `ci` job before its mise-action step. It
+downloads gitleaks only from the exact release URL that `mise.lock` records for
+its single gitleaks version, checks the archive against that entry's checksum,
+and installs the binary only once `/usr/bin/sha256sum --check` matches
+`GATE_GITLEAKS_BIN_SHA256_LINUX_ARM64` in `gate/gate-lib.sh`.
 
 ## Hook trust
 

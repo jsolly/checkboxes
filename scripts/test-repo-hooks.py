@@ -585,7 +585,14 @@ class GateBrowserSkip(unittest.TestCase):
 
     def test_real_probe_prints_the_error_message_not_a_node_frame(self):
         (self.bin / 'node').symlink_to(shutil.which('node'))
-        env = {'PATH': str(self.bin), 'HOME': str(self.root), 'CI': 'true'}
+        # The real node writes its temporary files in this test's own directory, never the shared /tmp.
+        tmp = self.root / 'tmp'
+        tmp.mkdir()
+        env = {'PATH': str(self.bin), 'HOME': str(self.root), 'CI': 'true', 'TMPDIR': str(tmp)}
+        probe = subprocess.run([str(self.bin / 'node'), '-p', 'require("node:os").tmpdir()'],
+                               cwd=self.root, env=env, text=True, capture_output=True)
+        self.assertEqual(probe.returncode, 0, probe.stderr)
+        self.assertEqual(probe.stdout.strip(), str(tmp))
         script = 'set -euo pipefail\nrun_step() { echo "ran: $1"; }\n' + self.block
         result = subprocess.run([str(self.bin / 'bash'), '-c', script], cwd=self.root, env=env,
                                 text=True, capture_output=True)

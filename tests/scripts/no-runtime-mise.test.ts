@@ -484,6 +484,20 @@ describe("pinned tools run without mise", () => {
 		assert.deepEqual(readdirSync(f.state), []);
 	});
 
+	it("refuses a recorded directory whose name holds a carriage return, which survives in the record and would corrupt the export line", () => {
+		const f = fixture();
+		const evil = join(f.root, `evil\r${f.root}`);
+		mkdirSync(evil, { recursive: true });
+		appendFileSync(f.record, `${evil}\n`);
+		const r = useTools(f);
+		assert.notEqual(r.status, 0);
+		assertIncludes(
+			r.stderr,
+			`✗ pinned tools: install directory '${evil}' holds a character PATH or the export line cannot carry. Fix: bash scripts/setup-agent-environment.sh`,
+		);
+		assert.deepEqual(readdirSync(f.state), []);
+	});
+
 	it("refuses a recorded gitleaks whose bytes are not the pinned release, without running it", () => {
 		const f = fixture();
 		const version = "8.24.2";
@@ -691,6 +705,28 @@ describe("CI's check that mise-action's tools run from mise's install directorie
 		assertIncludes(shimmed.stderr, `PATH holds the shims directory ${shims}`);
 		assert.equal(check(f, [], `${f.bin}:/usr/bin:/bin`).status, 2);
 		assert.equal(existsSync(f.record), false);
+		assert.deepEqual(readdirSync(f.state), []);
+	});
+
+	it("fails the job, recording nothing, when an install directory's name holds a newline, a carriage return or another control character", () => {
+		const f = fixture();
+		rmSync(f.record);
+		// A newline splits the directory across two record lines; a carriage return or escape stays in
+		// the record and would corrupt or disguise the export line setup prints.
+		for (const control of ["\n", "\r", "\t", "\u001b"]) {
+			const split = join(
+				f.root,
+				`installs/uv/${UV_VERSION}/bin${control}${f.root}`,
+			);
+			tool(join(split, "uv"), `uv ${UV_VERSION} (fixture 2026-01-01)`);
+			const r = check(f, ["uv"], `${split}:${f.bin}:/usr/bin:/bin`);
+			assert.equal(r.status, 1, JSON.stringify(control));
+			assertIncludes(
+				r.stderr,
+				"holds a character PATH or the export line cannot carry",
+			);
+			assert.equal(existsSync(f.record), false);
+		}
 		assert.deepEqual(readdirSync(f.state), []);
 	});
 });
@@ -1088,77 +1124,247 @@ describe("CI workflows", () => {
 			.slice(runAt + 1)
 			.map((l) => l.slice(indentOf(step[runAt]) + 2))
 			.join("\n");
-		// The lines that read the lock, up to the download.
+		// The lines that read the pins, up to the download; and through the install.
 		const reader = script.slice(0, script.indexOf("tmp=$(mktemp -d)"));
+		const installer = script.slice(
+			0,
+			script.indexOf('if [[ "$GITHUB_REF" != refs/heads/main ]]'),
+		);
 		const lockText = readFileSync(join(REPO, "mise.lock"), "utf8");
+		const gateLib = readFileSync(join(REPO, "gate/gate-lib.sh"), "utf8");
 		const section =
 			lockText
 				.split('[tools.gitleaks."platforms.linux-arm64"]\n')[1]
 				?.split("\n\n")[0] ?? "";
-		const read = (lock: string) => {
+		const url = section.match(/^url = "([^"]+)"$/mu)?.[1] ?? "";
+		const sum =
+			section.match(/^checksum = "sha256:([0-9a-f]{64})"$/mu)?.[1] ?? "";
+		const BINARY_SUM = /^GATE_GITLEAKS_BIN_SHA256_LINUX_ARM64=[0-9a-f]{64}$/mu;
+		const workdir = (lock: string, lib: string) => {
 			const dir = realpathSync(
 				mkdtempSync(join(tmpdir(), "ci-gitleaks-lock-")),
 			);
 			scratch.push(dir);
 			writeFileSync(join(dir, "mise.lock"), lock);
-			return spawnSync(
+			mkdirSync(join(dir, "gate"));
+			writeFileSync(join(dir, "gate/gate-lib.sh"), lib);
+			return dir;
+		};
+		const read = (lock: string, lib = gateLib) =>
+			spawnSync(
 				BASH,
 				[
 					"-eo",
 					"pipefail",
 					"-c",
-					`${reader}\nprintf '%s %s' "$url" "$checksum"`,
+					`${reader}\nprintf '%s %s %s' "$url" "$checksum" "$binary"`,
 				],
 				{
-					cwd: dir,
+					cwd: workdir(lock, lib),
 					encoding: "utf8",
 					env: { PATH: "/usr/bin:/bin", LANG: "C.UTF-8" },
 				},
 			);
-		};
+		const refusal =
+			"✗ mise.lock needs exactly one gitleaks entry and one linux-arm64 build of it, whose url is that version's official release archive and whose checksum is sha256";
 
-		it("runs on the platform it reads, and hard-codes no release url or checksum", () => {
+		it("runs on the platform it reads, and hard-codes no release, url or checksum", () => {
+			assert.ok(at > 0);
 			const before = ci
 				.slice(0, at)
 				.filter((l) => l.trim().startsWith("runs-on:"));
 			assert.equal(before.at(-1)?.trim(), "runs-on: ubuntu-24.04-arm");
 			assert.ok(reader.includes(`'[tools.gitleaks."platforms.linux-arm64"]'`));
 			assert.equal(
-				/[0-9a-f]{64}|releases\/download\/v/u.test(script),
+				/[0-9a-f]{64}|releases\/download\/v[0-9]/u.test(script),
 				false,
 				script,
 			);
 		});
 
-		it("reads the same url and checksum as mise.lock's linux-arm64 gitleaks entry", () => {
-			const url = section.match(/^url = "([^"]+)"$/mu)?.[1];
-			const sum = section.match(/^checksum = "sha256:([0-9a-f]{64})"$/mu)?.[1];
+		it("reads the same url and checksum as mise.lock's linux-arm64 gitleaks entry, and gate-lib's binary hash", () => {
 			assert.ok(
-				url?.startsWith(
+				url.startsWith(
 					"https://github.com/gitleaks/gitleaks/releases/download/",
 				),
 			);
 			assert.ok(sum);
+			const binary = gateLib.match(BINARY_SUM)?.[0].split("=")[1];
+			assert.ok(binary);
 			const r = read(lockText);
 			assert.equal(r.status, 0, r.stderr);
-			assert.equal(r.stdout, `${url} ${sum}`);
+			assert.equal(r.stdout, `${url} ${sum} ${binary}`);
 		});
 
-		it("fails loudly when the entry is missing, duplicated or lacks a checksum", () => {
+		it("fails loudly when the entry is missing, duplicated or lacks a checksum, or the tool has two versions", () => {
 			const entry = '[tools.gitleaks."platforms.linux-arm64"]\n';
 			for (const lock of [
 				lockText.replace(entry, '[tools.gitleaks."platforms.linux-riscv"]\n'),
 				lockText.replace(entry, `${entry}${section}\n\n${entry}`),
 				lockText.replace(`${entry}${section.split("\n")[0]}\n`, entry),
+				lockText.replace(
+					"[[tools.gitleaks]]\n",
+					'[[tools.gitleaks]]\nversion = "8"\n[[tools.gitleaks]]\n',
+				),
 			]) {
 				assert.notEqual(lock, lockText);
 				const r = read(lock);
 				assert.equal(r.status, 1, r.stdout);
+				assertIncludes(r.stderr, refusal);
+			}
+		});
+
+		it("refuses a url other than the locked version's official release archive, compared literally", () => {
+			const version = lockText.match(
+				/^\[\[tools\.gitleaks\]\]\nversion = "([^"]+)"$/mu,
+			)?.[1];
+			assert.ok(version && url.includes(`/v${version}/`));
+			for (const other of [
+				// curl normalises the dot-segments, which then reach another repository's release.
+				`https://github.com/gitleaks/gitleaks/releases/download/../../../../attacker/tools/releases/download/v${version}/gitleaks_${version}_linux_arm64.tar.gz`,
+				url
+					.replace(`/v${version}/`, "/v8.24.1/")
+					.replace(`_${version}_`, "_8.24.1_"),
+				url.replace(`/v${version}/`, "/v8.24.1/"),
+				url.replace("linux_arm64", "linux_x64"),
+				url.replace("gitleaks_", "gitleaks*"),
+				`${url}?`,
+				url.replace(
+					"https://github.com/",
+					"https://github.com.attacker.example/",
+				),
+			]) {
+				assert.notEqual(other, url);
+				const r = read(lockText.replace(`url = "${url}"`, `url = "${other}"`));
+				assert.equal(r.status, 1, other);
+				assertIncludes(r.stderr, refusal, other);
+			}
+		});
+
+		it("refuses a locked version that is not plain x.y.z, even when the url follows it", () => {
+			const version = lockText.match(
+				/^\[\[tools\.gitleaks\]\]\nversion = "([^"]+)"$/mu,
+			)?.[1];
+			assert.ok(version && url.includes(`/v${version}/`));
+			for (const bad of [
+				// The literal compare alone would pass: the dot-segments are in both the version and the url,
+				// and curl resolves them to another repository's release.
+				"1/../../../../../../attacker/tools/releases/download/v1",
+				`${version}-rc1`,
+				`${version}/x`,
+			]) {
+				const lock = lockText
+					.replace(`version = "${version}"`, `version = "${bad}"`)
+					.replace(`url = "${url}"`, `url = "${url.replaceAll(version, bad)}"`);
+				assert.notEqual(lock, lockText);
+				const r = read(lock);
+				assert.equal(r.status, 1, bad);
+				assertIncludes(r.stderr, refusal, bad);
+			}
+		});
+
+		it("fails loudly when gate-lib has no single linux-arm64 binary hash", () => {
+			const line = gateLib.match(BINARY_SUM)?.[0] ?? "";
+			assert.ok(line);
+			for (const lib of [
+				gateLib.replace(line, ""),
+				gateLib.replace(line, `${line}\n${line}`),
+				gateLib.replace(line, line.slice(0, -1)),
+			]) {
+				assert.notEqual(lib, gateLib);
+				const r = read(lockText, lib);
+				assert.equal(r.status, 1, r.stdout);
 				assertIncludes(
 					r.stderr,
-					"✗ mise.lock needs exactly one gitleaks linux-arm64 entry with a release url and a sha256 checksum",
+					"✗ gate/gate-lib.sh needs exactly one GATE_GITLEAKS_BIN_SHA256_LINUX_ARM64 sha256",
 				);
 			}
+		});
+
+		// The step checks with the runner's /usr/bin/sha256sum, which a macOS host does not have.
+		it("installs the downloaded gitleaks only when its bytes match gate-lib's binary hash", {
+			skip: !existsSync("/usr/bin/sha256sum"),
+		}, () => {
+			const src = realpathSync(
+				mkdtempSync(join(tmpdir(), "ci-gitleaks-archive-")),
+			);
+			scratch.push(src);
+			writeFileSync(
+				join(src, "gitleaks"),
+				"#!/bin/sh\necho fixture gitleaks\n",
+				{ mode: 0o755 },
+			);
+			const archive = join(src, "gitleaks.tar.gz");
+			const tar = spawnSync("tar", ["-czf", archive, "-C", src, "gitleaks"], {
+				encoding: "utf8",
+			});
+			assert.equal(tar.status, 0, tar.stderr);
+			const sha = (file: string) =>
+				createHash("sha256").update(readFileSync(file)).digest("hex");
+			const line = gateLib.match(BINARY_SUM)?.[0] ?? "";
+			const stubs = join(src, "stubs");
+			mkdirSync(stubs);
+			const installed = join(src, "installed.log");
+			// curl hands back the fixture archive; sudo only logs what it would install.
+			writeFileSync(
+				join(stubs, "curl"),
+				`#!${BASH}\nwhile (($#)); do [[ "$1" == --output ]] && cp "${archive}" "$2"; shift; done\n`,
+				{ mode: 0o755 },
+			);
+			writeFileSync(
+				join(stubs, "sudo"),
+				`#!${BASH}\necho "$*" >> "${installed}"\n`,
+				{ mode: 0o755 },
+			);
+			// A planted hasher first on PATH approves everything: both checks must use /usr/bin/sha256sum.
+			writeFileSync(
+				join(stubs, "sha256sum"),
+				`#!${BASH}\necho "planted: OK"\n`,
+				{
+					mode: 0o755,
+				},
+			);
+			const install = (binary: string, archiveSum = sha(archive)) => {
+				const dir = workdir(
+					lockText.replace(`sha256:${sum}`, `sha256:${archiveSum}`),
+					gateLib.replace(
+						line,
+						`GATE_GITLEAKS_BIN_SHA256_LINUX_ARM64=${binary}`,
+					),
+				);
+				return spawnSync(BASH, ["-eo", "pipefail", "-c", installer], {
+					cwd: dir,
+					encoding: "utf8",
+					env: {
+						PATH: `${stubs}:/usr/bin:/bin`,
+						LANG: "C.UTF-8",
+						TMPDIR: dir,
+					},
+				});
+			};
+			for (const { label, binary, archiveSum } of [
+				{
+					label: "wrong binary hash",
+					binary: "0".repeat(64),
+					archiveSum: sha(archive),
+				},
+				{
+					label: "wrong archive checksum",
+					binary: sha(join(src, "gitleaks")),
+					archiveSum: "0".repeat(64),
+				},
+			]) {
+				const mismatch = install(binary, archiveSum);
+				assert.notEqual(mismatch.status, 0, label);
+				assertIncludes(mismatch.stdout + mismatch.stderr, "FAILED", label);
+				assert.equal(existsSync(installed), false, label);
+			}
+			const match = install(sha(join(src, "gitleaks")));
+			assert.equal(match.status, 0, match.stderr);
+			assert.match(
+				readFileSync(installed, "utf8"),
+				/^install -m 755 \S+\/gitleaks \/usr\/local\/bin\/gitleaks\n$/u,
+			);
 		});
 	});
 });
