@@ -473,7 +473,9 @@ gate__locked_version() { # <root> <tool> [<hint>]: <hint> ends the refusal (defa
     inside && /^version = "[^"]+"$/ { sub(/^version = "/, ""); sub(/"$/, ""); print; inside = 0 }
   ' "$1/mise.lock")" || return 1
   if [[ -z "$versions" || "$versions" == *$'\n'* ]]; then
-    echo "✗ pinned tools: mise.lock must hold exactly one entry for $2 (found: ${versions:-none}). ${3:-Fix: edit the pin in .mise.toml, run 'mise lock', then rerun repository setup}" >&2
+    # The tool comes from .mise.toml and what it found from mise.lock, both of which a pull request
+    # can change, so each prints escaped.
+    printf '✗ pinned tools: mise.lock must hold exactly one entry for %q (found: %q). %s\n' "$2" "${versions:-none}" "${3:-Fix: edit the pin in .mise.toml, run 'mise lock', then rerun repository setup}" >&2
     return 1
   fi
   printf '%s' "$versions"
@@ -490,7 +492,8 @@ gate__reported_version() { # <tool> <bin> [<hint>]: <hint> ends the refusals (de
     jq) pattern='^jq-([0-9][0-9.]*)$' ;;
     zizmor) pattern='^zizmor ([0-9][0-9.]*)$' ;;
     osv-scanner) pattern='^osv-scanner version: ([0-9][0-9.]*)' ;;
-    *) echo "✗ pinned tools: no version check for $1. Fix: add a pattern for $1 to gate__reported_version in gate/gate-lib.sh" >&2; return 1 ;;
+    # The tool comes from .mise.toml in setup, which a pull request can change, so it prints escaped.
+    *) printf '✗ pinned tools: no version check for %q. Fix: add a pattern for %q to gate__reported_version in gate/gate-lib.sh\n' "$1" "$1" >&2; return 1 ;;
   esac
   out="$("$2" "${args[@]}")" || { printf '✗ pinned tools: %q %s failed. %s\n' "$2" "${args[*]}" "$hint" >&2; return 1; }
   # A multi-line report (OSV-Scanner's) is read as one line.
@@ -555,8 +558,10 @@ gate__require_locked_version() { # <root> <tool> <bin> [<hint>]: <hint> ends the
   want="$(gate__locked_version "$1" "$2")" || return 1
   if [[ "$2" == gitleaks ]]; then gate__verify_gitleaks_bin "$3" "${4:-}" || return 1; fi
   have="$(gate__reported_version "$2" "$3" "${4:-}")" || return 1
+  # The locked version comes from mise.lock, which a pull request can change, so it prints escaped; the
+  # reported one is digits and dots (gate__reported_version's patterns).
   [[ "$have" == "$want" ]] || {
-    printf '✗ pinned tools: %q reports %s %s, but mise.lock pins %s %s. %s\n' "$3" "$2" "$have" "$2" "$want" "$hint" >&2
+    printf '✗ pinned tools: %q reports %s %s, but mise.lock pins %s %q. %s\n' "$3" "$2" "$have" "$2" "$want" "$hint" >&2
     return 1
   }
 }
