@@ -794,13 +794,17 @@ describe("pinned tools run without mise", () => {
 		// raw 0x9b byte, which an 8-bit terminal also reads as CSI. The check reads the name as bytes, so
 		// each is refused in either locale, while "日本" passes although its UTF-8 bytes (e6 97 a5 e6 9c
 		// ac) hold 0x97 and 0x9c. Each name is given as printf %b escapes, since a raw 0x9b is not UTF-8.
+		// The check runs in a subshell, so after it the caller still has its own locale and none of the
+		// check's variables: each call prints the locale and compares the shell's variable names before
+		// and after, so a body that leaves either behind in the caller's shell fails every case.
 		const f = fixture();
 		const check = (name: string, locale: string) =>
 			run(
 				f,
 				[
 					"-c",
-					'printf -v dir "%s/x%bok" "$1" "$2"; mkdir -p -- "$dir"; source gate/gate-lib.sh && gate__check_pinned_dir "$dir" "Fix: rename it"',
+					// biome-ignore lint/suspicious/noTemplateCurlyInString: shell parameter expansion, not JS.
+					'printf -v dir "%s/x%bok" "$1" "$2"; mkdir -p -- "$dir"; source gate/gate-lib.sh || exit 2; before= after= s=; before=$(compgen -v); gate__check_pinned_dir "$dir" "Fix: rename it"; s=$?; after=$(compgen -v); [[ $after == "$before" ]] && kept=kept || kept=leaked; printf "%s|%s" "${LC_ALL-unset}" "$kept"; exit "$s"',
 					"fixture",
 					f.root,
 					name,
@@ -823,6 +827,22 @@ describe("pinned tools run without mise", () => {
 			["\\200", "\\200"], // a continuation byte with no lead
 			["\\342\\200\\250", "\\342\\200\\250"], // U+2028, line separator
 			["\\342\\200\\251", "\\342\\200\\251"], // U+2029, paragraph separator
+			["\\302\\237", "\\302\\237"], // U+009F, the last C1 control
+			["\\037", "\\037"], // U+001F, the last C0 control
+			["\\340\\237\\277", "\\340\\237\\277"], // an overlong three-byte form of U+07FF
+			["\\301\\277", "\\301\\277"], // an overlong two-byte form of DEL
+			["\\303\\177", "\\303\\177"], // a lead byte followed by an ASCII byte
+			["\\303\\300", "\\303\\300"], // a lead byte followed by another lead byte
+			["\\302\\300", "\\302\\300"], // c2 with a lead byte where its continuation belongs
+			["\\340\\240", "\\340\\240"], // a three-byte form cut short after its second byte
+			["\\340\\300\\200", "\\340\\300\\200"], // e0 with a lead byte as its second byte
+			["\\342\\300\\200", "\\342\\300\\200"], // e2 with a lead byte as its second byte
+			["\\342\\200\\177", "\\342\\200\\177"], // e2 80 with DEL as its third byte
+			["\\342\\200\\300", "\\342\\200\\300"], // e2 80 with a lead byte as its third byte
+			["\\355\\177\\200", "\\355\\177\\200"], // ed with DEL as its second byte
+			["\\360\\300\\200\\200", "\\360\\300\\200\\200"], // f0 with a lead byte as its second byte
+			["\\364\\177\\200\\200", "\\364\\177\\200\\200"], // f4 with DEL as its second byte
+			["\\360\\200\\200", "\\360\\200\\200"], // a four-byte lead with only two continuation bytes
 		] as const;
 		const accepted = [
 			"café",
@@ -842,11 +862,27 @@ describe("pinned tools run without mise", () => {
 			"\\342\\277\\277", // U+2FFF, the last under the e2 lead
 			"\\343\\201\\202", // U+3042, under the e3 end of the e3-ec leads
 			"\\354\\225\\210", // U+C548, under the ec end of the e3-ec leads
+			" ", // a space, the first printable ASCII character
+			"~", // ~, the last printable ASCII character
+			"\\302\\240", // U+00A0, the first past the C1 controls
+			"\\337\\277", // U+07FF, the last two-byte form
+			"\\342\\200\\200", // U+2000, the first under the e2 80 second byte
+			"\\342\\200\\247", // U+2027, just below the line separator
+			"\\355\\200\\200", // U+D000, under the ed lead
+			"\\360\\220\\200\\200", // U+10000, the first four-byte form
+			"\\360\\277\\277\\277", // U+3FFFF, the last under the f0 lead
+			"\\363\\200\\200\\200", // U+C0000, under the f3 end of the f1-f3 leads
+			"\\363\\277\\277\\277", // U+FFFFF, the last under the f1-f3 leads
+			"\\364\\200\\200\\200", // U+100000, the first under the f4 lead
+			"\\302\\277", // U+00BF, the last under the c2 lead
+			"\\340\\277\\277", // U+0FFF, the last under the e0 lead
+			"\\342\\200\\277", // U+203F, the last under the e2 80 second byte
 		];
 		for (const locale of ["C", "C.UTF-8"]) {
 			for (const [name, shown] of refused) {
 				const r = check(name, locale);
 				assert.notEqual(r.status, 0, `${locale} ${name}`);
+				assert.equal(r.stdout, `${locale}|kept`, `${locale} ${name}`);
 				assert.equal(
 					r.stderr,
 					`✗ pinned tools: install directory $'${f.root}/x${shown}ok' holds a character PATH or the export line cannot carry. Fix: rename it\n`,
@@ -856,6 +892,7 @@ describe("pinned tools run without mise", () => {
 			for (const name of accepted) {
 				const r = check(name, locale);
 				assert.equal(r.status, 0, `${locale} ${name}: ${r.stderr}`);
+				assert.equal(r.stdout, `${locale}|kept`, `${locale} ${name}`);
 				assert.equal(r.stderr, "", `${locale} ${name}`);
 			}
 		}
