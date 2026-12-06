@@ -622,13 +622,13 @@ def _bash() -> str:
 class PinnedToolsSetup(unittest.TestCase):
     """Setup runs mise only to install, records each tool's install directory and prints one PATH line."""
 
-    def fixture(self, platforms):
-        """A checkout pinning only uv, with mise.lock builds for `platforms`, a mise that answers only
-        setup's install-time calls and a hook bootstrap (repo-python.sh) that logs each run."""
+    def fixture(self, platforms, repo='repo'):
+        """A checkout named `repo` pinning only uv, with mise.lock builds for `platforms`, a mise that answers
+        only setup's install-time calls and a hook bootstrap (repo-python.sh) that logs each run."""
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         tmp = Path(scratch.name).resolve()
-        root = tmp / 'repo'
+        root = tmp / repo
         (root / 'scripts').mkdir(parents=True)
         (root / 'gate').mkdir()
         for rel in ('scripts/setup-agent-environment.sh', 'gate/gate-lib.sh'):
@@ -657,8 +657,10 @@ class PinnedToolsSetup(unittest.TestCase):
                                     'if args[:1]==["bin-paths"]: print(os.environ["FIXTURE_UV_DIR"])\n'
                                     'elif args[:1] not in (["trust"],["install"],["--version"]): sys.exit(99)\n')
         (tools / 'mise').chmod(0o755)
+        # No XDG_* either: mise's data directory, and so the installs directory setup names, must not
+        # depend on the caller's XDG_DATA_HOME.
         env = {k: v for k, v in os.environ.items()
-               if not k.startswith(('GIT_', 'MISE_', 'PLAYWRIGHT_', 'PYTHON'))}
+               if not k.startswith(('GIT_', 'MISE_', 'PLAYWRIGHT_', 'PYTHON', 'XDG_'))}
         env_file = tmp / 'session-env.sh'
         env.update(HOME=str(tmp), PATH=str(tools) + os.pathsep + '/usr/bin:/bin', GIT_CONFIG_GLOBAL='/dev/null',
                    GIT_CONFIG_NOSYSTEM='1', CLAUDE_ENV_FILE=str(env_file),
@@ -695,10 +697,142 @@ class PinnedToolsSetup(unittest.TestCase):
         f = self.fixture(())
         result = subprocess.run(f['command'], env=f['env'], text=True, capture_output=True)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn('no pinned tool in mise.lock has a', result.stderr)
+        self.assertRegex(result.stderr, r"no pinned tool in mise.lock has a (\S+) build, so there is nothing to "
+                                         r"record\. Fix: add \1 to lockfile_platforms in \.mise\.toml, run 'mise lock', "
+                                         r"then rerun setup")
         self.assertFalse((f['root'] / '.git' / 'pinned-tools').exists())
         self.assertFalse(f['env_file'].exists())
         self.assertNotIn('export PATH=', result.stdout)
+
+    def test_each_setup_refusal_names_a_fix_that_does_not_loop_back_into_setup(self):
+        """Every refusal while recording the pinned tools ends with a Fix: for someone already running setup.
+        The checkout and install paths hold a space, so each path a refusal names is checked escaped."""
+        import hashlib
+        platforms = ('linux-x64', 'linux-arm64', 'macos-arm64')
+        rerun = 'then rerun bash scripts/setup-agent-environment.sh'
+
+        def q(path):
+            """`path` as printf %q prints it: these fixture paths hold no character but a space to escape."""
+            return str(path).replace(' ', '\\ ')
+
+        def stale(path, tool='uv', version='0.12.21'):
+            path.write_text(f'#!/usr/bin/env bash\necho "{tool} {version} (fixture 2026-01-01)"\n')
+            path.chmod(0o755)
+
+        def other_platform(f):
+            (f['tmp'] / 'bin' / 'uname').write_text('#!/usr/bin/env bash\n'
+                                                    'case "$1" in -s) echo FreeBSD ;; *) echo amd64 ;; esac\n')
+            (f['tmp'] / 'bin' / 'uname').chmod(0o755)
+            return ("✗ mise.lock has no platform for FreeBSD amd64. Fix: run setup on linux-x64, linux-arm64 or "
+                    "macos-arm64; to support FreeBSD amd64, add it to this case in scripts/setup-agent-environment.sh, "
+                    "to lockfile_platforms in .mise.toml (then run 'mise lock') and to gate__verify_gitleaks_bin's "
+                    "GATE_GITLEAKS_BIN_SHA256_* hashes in gate/gate-lib.sh")
+
+        def no_tools(f):
+            (f['root'] / '.mise.toml').write_text('[tools]\n')
+            return ('✗ .mise.toml names no tools. Fix: list each pinned tool as name = "version" under a [tools] '
+                    f"header in .mise.toml (git -C {q(f['root'])} diff -- .mise.toml shows local edits)")
+
+        # Each broken install names mise's version root to delete (never its bin subdirectory), which
+        # mise install --locked recreates; a linked root loses only its link; outside mise's installs
+        # directory it deletes nothing by hand.
+        def not_executable(f):
+            f['env']['MISE_DATA_DIR'] = str(f['tmp'])
+            (f['installed'] / 'uv').chmod(0o644)
+            return (f"✗ no executable uv in the uv@0.12.22 install directories: {q(f['installed'])}. "
+                    f"Fix: delete {q(f['tmp'] / 'installs' / 'uv' / '0.12.22')}, {rerun}, which reinstalls it")
+
+        def not_executable_in_a_listed_directory_with_a_space(f):
+            f['env']['MISE_DATA_DIR'] = str(f['tmp'])
+            empty = f['tmp'] / 'installs' / 'uv' / '0.12.22' / 'bin dir'
+            empty.mkdir()
+            f['env']['FIXTURE_UV_DIR'] = str(empty)
+            return (f"✗ no executable uv in the uv@0.12.22 install directories: {q(empty)}. "
+                    f"Fix: delete {q(f['tmp'] / 'installs' / 'uv' / '0.12.22')}, {rerun}, which reinstalls it")
+
+        def missing_bin_directory(f):
+            f['env']['MISE_DATA_DIR'] = str(f['tmp'])
+            gone = f['tmp'] / 'installs' / 'uv' / '0.12.22' / 'gone bin'
+            f['env']['FIXTURE_UV_DIR'] = str(gone)
+            return (f"✗ pinned tools: install directory {q(gone)} is not an existing absolute directory. "
+                    f"(uv@0.12.22, as mise bin-paths printed it). "
+                    f"Fix: delete {q(f['tmp'] / 'installs' / 'uv' / '0.12.22')}, {rerun}, which reinstalls it")
+
+        def wrong_version(f):
+            f['env']['MISE_DATA_DIR'] = str(f['tmp'])
+            stale(f['installed'] / 'uv')
+            return (f"✗ pinned tools: {q(f['installed'] / 'uv')} reports uv 0.12.21, but mise.lock pins uv 0.12.22. "
+                    f"(the uv@0.12.22 install). "
+                    f"Fix: delete {q(f['tmp'] / 'installs' / 'uv' / '0.12.22')}, {rerun}, which reinstalls it")
+
+        def wrong_version_outside_mise_installs(f):
+            data = f['tmp'] / 'other data'
+            f['env']['MISE_DATA_DIR'] = str(data)
+            stale(f['installed'] / 'uv')
+            return (f"(the uv@0.12.22 install). Fix: {q(f['installed'] / 'uv')} is not under mise's "
+                    f"{q(data / 'installs' / 'uv' / '0.12.22')}, so delete nothing by hand: run "
+                    f"'mise uninstall uv@0.12.22', {rerun}, which reinstalls it")
+
+        def wrong_version_under_a_linked_version_root(f):
+            # mise link makes the version root a link to an install elsewhere: deleting the root
+            # recursively would delete that install, so only the link goes.
+            data = f['tmp'] / 'linked data'
+            external = f['tmp'] / 'external uv'
+            (external / 'bin').mkdir(parents=True)
+            stale(external / 'bin' / 'uv')
+            own = data / 'installs' / 'uv' / '0.12.22'
+            own.parent.mkdir(parents=True)
+            own.symlink_to(external)
+            f['env'].update(MISE_DATA_DIR=str(data), FIXTURE_UV_DIR=str(own / 'bin'))
+            return (f"(the uv@0.12.22 install). Fix: remove the link {q(own)} (not its target), {rerun}, "
+                    "which reinstalls it")
+
+        def gitleaks_whose_bytes_are_not_the_pinned_release(f):
+            # Reinstalling the same pin would install the same bytes: the pins and gate-lib's hashes come first.
+            toml = '[tools]\ngitleaks = "8.24.2"\n'
+            lock = ('[[tools.gitleaks]]\nversion = "8.24.2"\nbackend = "aqua:gitleaks/gitleaks"\n' +
+                    ''.join(f'\n[tools.gitleaks."platforms.{platform}"]\nurl = "https://example.invalid/gitleaks"\n'
+                            for platform in platforms))
+            (f['root'] / '.mise.toml').write_text(toml)
+            (f['root'] / 'mise.lock').write_text(lock)
+            bin_dir = f['tmp'] / 'installs' / 'gitleaks' / '8.24.2' / 'bin'
+            bin_dir.mkdir(parents=True)
+            stale(bin_dir / 'gitleaks', tool='', version='8.24.2')
+            f['env'].update(MISE_DATA_DIR=str(f['tmp']), FIXTURE_UV_DIR=str(bin_dir))
+            return ("it is not the official 8.24.2 release binary. (the gitleaks@8.24.2 install). Fix: first make "
+                    "gitleaks' pin in .mise.toml and mise.lock agree with GATE_GITLEAKS_VERSION and its "
+                    "GATE_GITLEAKS_BIN_SHA256_* hashes in gate/gate-lib.sh; if they already agree, "
+                    f"delete {q(f['tmp'] / 'installs' / 'gitleaks' / '8.24.2')}, {rerun}, which reinstalls it")
+
+        def uncarried_directory(f):
+            odd = f['tmp'] / 'installs' / 'uv' / '0.12.22' / 'a$b'
+            odd.mkdir(parents=True)
+            f['env']['FIXTURE_UV_DIR'] = str(odd)
+            return ("holds a character PATH or the export line cannot carry. (uv@0.12.22, as mise bin-paths "
+                    "printed it). Fix: point MISE_DATA_DIR at a plain absolute directory that is not a shims "
+                    f"directory, {rerun}")
+
+        def unwritable_record(f):
+            (f['root'] / '.git' / 'pinned-tools').write_text('')
+            digest = hashlib.sha256(f['toml'].encode() + f['lock'].encode()).hexdigest()
+            records = f['root'] / '.git' / 'pinned-tools'
+            return (f"✗ pinned tools: cannot write {q(records / digest)}. Fix: make {q(records)} a writable "
+                    f"directory, {rerun}")
+
+        for refuse in (other_platform, no_tools, not_executable, not_executable_in_a_listed_directory_with_a_space,
+                       missing_bin_directory, wrong_version, wrong_version_outside_mise_installs,
+                       wrong_version_under_a_linked_version_root, gitleaks_whose_bytes_are_not_the_pinned_release,
+                       uncarried_directory, unwritable_record):
+            with self.subTest(refusal=refuse.__name__):
+                f = self.fixture(platforms, repo='my repo')
+                fix = refuse(f)
+                result = subprocess.run(f['command'], env=f['env'], text=True, capture_output=True)
+                self.assertNotEqual(result.returncode, 0)
+                # The whole Fix:, to the end of its line.
+                self.assertIn(fix + '\n', result.stderr)
+                if refuse is wrong_version_under_a_linked_version_root:
+                    self.assertNotIn('Fix: delete', result.stderr)
+                self.assertNotIn('export PATH=', result.stdout)
 
     def test_setup_refuses_shims_and_tilde_entries_before_anything_on_path_runs(self):
         f = self.fixture(('linux-x64', 'linux-arm64', 'macos-arm64'))
