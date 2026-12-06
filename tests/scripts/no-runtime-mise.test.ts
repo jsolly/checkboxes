@@ -1381,6 +1381,8 @@ describe("CI workflows", () => {
 				// The literal compare alone would pass: the dot-segments are in both the version and the url,
 				// and curl resolves them to another repository's release.
 				"1/../../../../../../attacker/tools/releases/download/v1",
+				// This one ends in a plain x.y.z, so only the regex's ^ anchor refuses it.
+				`1/../../../../../../attacker/tools/releases/download/v${version}`,
 				`${version}-rc1`,
 				`${version}/x`,
 			]) {
