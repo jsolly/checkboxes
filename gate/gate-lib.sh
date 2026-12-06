@@ -503,15 +503,41 @@ gate__reported_version() { # <tool> <bin> [<hint>]: <hint> ends the refusals (de
 # export line setup prints and appends to $CLAUDE_ENV_FILE (" $ ` \) or the one-directory-per-line
 # record cannot carry (any control character: a newline splits a record line, and a carriage return
 # or escape survives in the record and corrupts or disguises the printed export line): a ':' in a
-# PATH entry splits it and puts an empty entry, the current directory, on PATH. It is never a shims directory. Setup checks each directory before recording it;
-# the reader again.
-gate__check_pinned_dir() { # <dir> [<hint>]: <hint> ends each refusal (default: the setup fix)
-  local why hint="${2:-Fix: bash scripts/setup-agent-environment.sh}"
+# PATH entry splits it and puts an empty entry, the current directory, on PATH. It is never a shims
+# directory. Setup checks each directory before recording it; the reader checks it again.
+#
+# The control-character rule is byte-exact, whatever the caller's locale ([[:cntrl:]] is not: under
+# LC_ALL=C it misses a raw 0x9b, CSI, and U+009B): read as bytes, the name may hold only printable
+# ASCII (0x20-0x7e) and well-formed UTF-8 sequences (Unicode's Table 3-7) other than the C1 controls
+# U+0080-U+009F and the line and paragraph separators U+2028 and U+2029 (which [[:cntrl:]] refused
+# under a UTF-8 locale). So every C0 byte, DEL, C1 control (UTF-8 encoded or a raw byte), U+2028,
+# U+2029 and any byte outside a well-formed sequence (an overlong form or a surrogate included) is
+# refused, while a name such as "café" or "日本" passes, although a UTF-8 continuation byte may lie in
+# 0x80-0x9f (日 is e6 97 a5). Other format characters, such as the bidi controls, are not refused.
+# The body is a subshell, so LC_ALL=C ends with it: a local LC_ALL would make Bash reapply the caller's
+# value on return, and warn on every call when that names a locale that is not installed.
+gate__check_pinned_dir() ( # <dir> [<hint>]: <hint> ends each refusal (default: the setup fix)
+  # Bytes, not characters, for the whole check and its refusal: the byte ranges below match bytes
+  # only under the C locale, and printf %q there escapes every byte outside printable ASCII.
+  LC_ALL=C
+  hint="${2:-Fix: bash scripts/setup-agent-environment.sh}" t=$'[\x80-\xbf]'
+  carried='^([ -~]'                          # printable ASCII
+  carried+=$'|\xc2[\xa0-\xbf]'               # U+00A0-U+00BF: U+0080-U+009F, the C1 controls, left out
+  carried+=$'|[\xc3-\xdf]'"$t"               # U+00C0-U+07FF
+  carried+=$'|\xe0[\xa0-\xbf]'"$t"           # U+0800-U+0FFF
+  carried+=$'|[\xe1\xe3-\xec\xee\xef]'"$t$t" # U+1000-U+1FFF, U+3000-U+CFFF and U+E000-U+FFFF
+  carried+=$'|\xe2[\x81-\xbf]'"$t"           # U+2040-U+2FFF
+  carried+=$'|\xe2\x80[\x80-\xa7\xaa-\xbf]'  # U+2000-U+203F: U+2028 and U+2029 left out
+  carried+=$'|\xed[\x80-\x9f]'"$t"           # U+D000-U+D7FF, no surrogates
+  carried+=$'|\xf0[\x90-\xbf]'"$t$t"         # U+10000-U+3FFFF
+  carried+=$'|[\xf1-\xf3]'"$t$t$t"           # U+40000-U+FFFFF
+  carried+=$'|\xf4[\x80-\x8f]'"$t$t"         # U+100000-U+10FFFF
+  carried+=')*$'
   if [[ "$1" != /* || ! -d "$1" ]]; then
     why="is not an existing absolute directory"
   elif gate__is_shims_dir "$1"; then
     why="is a shims directory, whose tools run the version manager"
-  elif [[ "$1" == *[:\"\$\`\\]* || "$1" == *[[:cntrl:]]* ]]; then
+  elif [[ "$1" == *[:\"\$\`\\]* || ! "$1" =~ $carried ]]; then
     why="holds a character PATH or the export line cannot carry"
   else
     return 0
@@ -520,7 +546,7 @@ gate__check_pinned_dir() { # <dir> [<hint>]: <hint> ends each refusal (default: 
   # the line that refuses it.
   printf '✗ pinned tools: install directory %q %s. %s\n' "$1" "$why" "$hint" >&2
   return 1
-}
+)
 
 # Require <bin> to be <tool> at exactly its mise.lock version. The secrets scanner's bytes are checked
 # against the pinned hash before it runs at all, its version report included.
