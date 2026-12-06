@@ -249,7 +249,7 @@ describe("pinned tools run without mise", () => {
 				assert.notEqual(r.status, 0, entry);
 				assertIncludes(
 					r.stderr,
-					`✗ PATH entry ${entry} starts with ~, which only Bash expands, so it cannot be checked for a shims directory.`,
+					`✗ PATH entry \\${entry} starts with ~, which only Bash expands, so it cannot be checked for a shims directory.`,
 				);
 				assertIncludes(
 					r.stderr,
@@ -262,7 +262,7 @@ describe("pinned tools run without mise", () => {
 		assert.notEqual(recorded.status, 0);
 		assertIncludes(
 			recorded.stderr,
-			"✗ pinned tools: install directory '~/bin' is not an existing absolute directory. Fix: bash scripts/setup-agent-environment.sh",
+			"✗ pinned tools: install directory \\~/bin is not an existing absolute directory. Fix: bash scripts/setup-agent-environment.sh",
 		);
 		assert.deepEqual(readdirSync(f.state), []);
 	});
@@ -303,7 +303,7 @@ describe("pinned tools run without mise", () => {
 			assert.notEqual(r.status, 0);
 			assertIncludes(
 				r.stderr,
-				`✗ pinned tools: install directory '${recorded}' is a shims directory, whose tools run the version manager. Fix: bash scripts/setup-agent-environment.sh`,
+				`✗ pinned tools: install directory ${recorded} is a shims directory, whose tools run the version manager. Fix: bash scripts/setup-agent-environment.sh`,
 			);
 			assert.deepEqual(readdirSync(f.state), []);
 		}
@@ -479,22 +479,100 @@ describe("pinned tools run without mise", () => {
 		assert.notEqual(r.status, 0);
 		assertIncludes(
 			r.stderr,
-			`✗ pinned tools: install directory '${evil}' holds a character PATH or the export line cannot carry. Fix: bash scripts/setup-agent-environment.sh`,
+			`✗ pinned tools: install directory ${evil} holds a character PATH or the export line cannot carry. Fix: bash scripts/setup-agent-environment.sh`,
 		);
 		assert.deepEqual(readdirSync(f.state), []);
 	});
 
-	it("refuses a recorded directory whose name holds a carriage return, which survives in the record and would corrupt the export line", () => {
-		const f = fixture();
-		const evil = join(f.root, `evil\r${f.root}`);
-		mkdirSync(evil, { recursive: true });
-		appendFileSync(f.record, `${evil}\n`);
-		const r = useTools(f);
+	it("refuses a recorded directory whose name holds a control character, and prints the name escaped", () => {
+		// A carriage return survives in the record and in the export line setup prints, and an escape
+		// sequence could rewrite the terminal line that refuses it. Absolute names reach the control-character
+		// refusal; a relative one reaches the absolute-directory refusal, which escapes the name too.
+		const esc = String.fromCharCode(27);
+		for (const [name, absolute, why] of [
+			[
+				"evil\r",
+				true,
+				"holds a character PATH or the export line cannot carry",
+			],
+			[
+				`x${esc}[2K\rok`,
+				true,
+				"holds a character PATH or the export line cannot carry",
+			],
+			[`x${esc}[2K\rok`, false, "is not an existing absolute directory"],
+			[
+				`x${esc}[2K\rok/mise/shims`,
+				true,
+				"is a shims directory, whose tools run the version manager",
+			],
+		] as const) {
+			const f = fixture();
+			const evil = absolute ? join(f.root, name) : name;
+			if (absolute) mkdirSync(evil, { recursive: true });
+			appendFileSync(f.record, `${evil}\n`);
+			const r = useTools(f);
+			assert.notEqual(r.status, 0, JSON.stringify(evil));
+			assertIncludes(
+				r.stderr,
+				`✗ pinned tools: install directory $'`,
+				JSON.stringify(evil),
+			);
+			assertIncludes(
+				r.stderr,
+				`${why}. Fix: bash scripts/setup-agent-environment.sh`,
+				JSON.stringify(evil),
+			);
+			// No raw control byte reaches the output: printf %q writes it as \r or \E inside $'...'.
+			assert.equal(r.stderr.includes("\r"), false, JSON.stringify(r.stderr));
+			assert.equal(r.stderr.includes(esc), false, JSON.stringify(r.stderr));
+			assert.deepEqual(readdirSync(f.state), []);
+		}
+	});
+
+	it("prints a tool found outside the recorded directories escaped", () => {
+		const esc = String.fromCharCode(27);
+		const f = fixture({ recordNode: false });
+		const dir = join(f.root, `x${esc}[2K\rok`);
+		tool(join(dir, "node"), `v${NODE_VERSION}`);
+		const r = useTools(f, `${dir}:${f.bin}:/usr/bin:/bin`);
 		assert.notEqual(r.status, 0);
-		assertIncludes(
-			r.stderr,
-			`✗ pinned tools: install directory '${evil}' holds a character PATH or the export line cannot carry. Fix: bash scripts/setup-agent-environment.sh`,
-		);
+		assertIncludes(r.stderr, "✗ pinned tools: node resolves to $'");
+		assertIncludes(r.stderr, "outside the recorded pinned directories");
+		assert.equal(r.stderr.includes("\r"), false, JSON.stringify(r.stderr));
+		assert.equal(r.stderr.includes(esc), false, JSON.stringify(r.stderr));
+		assert.deepEqual(readdirSync(f.state), []);
+	});
+
+	it("prints a gitleaks whose bytes are not the pinned release, and PATH entries it refuses, escaped", () => {
+		const esc = String.fromCharCode(27);
+		const name = `x${esc}[2K\rok`;
+		const f = fixture();
+		const gitleaks = join(f.root, name, "gitleaks");
+		tool(gitleaks, "v8.24.2");
+		const verified = run(f, [
+			"-c",
+			'source gate/gate-lib.sh && gate__verify_gitleaks_bin "$1"',
+			"fixture",
+			gitleaks,
+		]);
+		const shims = plantShims(join(f.root, name, "mise/shims"));
+		for (const [r, refusal] of [
+			[verified, "✗ gitleaks checksum mismatch for $'"],
+			[
+				useTools(f, `~${name}:${f.bin}:/usr/bin:/bin`),
+				"✗ PATH entry $'~x\\E[2K\\rok",
+			],
+			[
+				useTools(f, `${shims}:${f.bin}:/usr/bin:/bin`),
+				"✗ PATH holds the shims directory $'",
+			],
+		] as const) {
+			assert.notEqual(r.status, 0, r.stderr);
+			assertIncludes(r.stderr, refusal);
+			assert.equal(r.stderr.includes("\r"), false, JSON.stringify(r.stderr));
+			assert.equal(r.stderr.includes(esc), false, JSON.stringify(r.stderr));
+		}
 		assert.deepEqual(readdirSync(f.state), []);
 	});
 
@@ -708,6 +786,56 @@ describe("CI's check that mise-action's tools run from mise's install directorie
 		assert.deepEqual(readdirSync(f.state), []);
 	});
 
+	it("prints a refused tool's path escaped, so a control character in it cannot disguise the refusal", () => {
+		const esc = String.fromCharCode(27);
+		const name = `x${esc}[2K\rok`;
+		const f = fixture();
+		rmSync(f.record);
+		// Outside the installs directory, refused by where it resolves; under it, by the version it reports.
+		const elsewhere = join(f.root, name);
+		tool(join(elsewhere, "uv"), `uv ${UV_VERSION} (fixture 2026-01-01)`);
+		const stale = join(f.root, `installs/uv/${UV_VERSION}/${name}`);
+		tool(join(stale, "uv"), "uv 0.12.21 (fixture 2026-01-01)");
+		// Or by a version report that fails or cannot be read, which prints the report escaped too.
+		const failing = join(f.root, `installs/uv/${UV_VERSION}/failing-${name}`);
+		mkdirSync(failing, { recursive: true });
+		writeFileSync(join(failing, "uv"), "#!/usr/bin/env bash\nexit 3\n", {
+			mode: 0o755,
+		});
+		const garbled = join(f.root, `installs/uv/${UV_VERSION}/garbled-${name}`);
+		tool(join(garbled, "uv"), `uv${esc}[2K\r`);
+		for (const [dir, refusal] of [
+			[elsewhere, "✗ uv resolves to $'"],
+			[stale, "✗ pinned tools: $'"],
+			[failing, "--version failed"],
+			[garbled, "✗ pinned tools: cannot read a version from $'"],
+		] as const) {
+			const r = check(f, ["uv"], `${dir}:${f.bin}:/usr/bin:/bin`);
+			assert.equal(r.status, 1, r.stderr);
+			assertIncludes(r.stderr, refusal);
+			assert.equal(r.stderr.includes("\r"), false, JSON.stringify(r.stderr));
+			assert.equal(r.stderr.includes(esc), false, JSON.stringify(r.stderr));
+			assert.equal(existsSync(f.record), false);
+		}
+		// The installs directory it names comes from MISE_DATA_DIR, so it prints escaped too.
+		const data = run(
+			f,
+			["scripts/check-mise-installs.sh", "uv"],
+			`${elsewhere}:${f.bin}:/usr/bin:/bin`,
+			{ MISE_DATA_DIR: join(f.root, `data-${name}`) },
+		);
+		assert.equal(data.status, 1, data.stderr);
+		assertIncludes(data.stderr, "install under $'");
+		assert.equal(
+			data.stderr.includes("\r"),
+			false,
+			JSON.stringify(data.stderr),
+		);
+		assert.equal(data.stderr.includes(esc), false, JSON.stringify(data.stderr));
+		assert.equal(existsSync(f.record), false);
+		assert.deepEqual(readdirSync(f.state), []);
+	});
+
 	it("fails the job, recording nothing, when an install directory's name holds a newline, a carriage return or another control character", () => {
 		const f = fixture();
 		rmSync(f.record);
@@ -724,6 +852,13 @@ describe("CI's check that mise-action's tools run from mise's install directorie
 			assertIncludes(
 				r.stderr,
 				"holds a character PATH or the export line cannot carry",
+			);
+			// The refusal prints the name escaped ($'...'), so no control character reaches the log raw.
+			assertIncludes(r.stderr, "$'", JSON.stringify(control));
+			assert.equal(
+				["\r", "\t", "\u001b"].some((c) => r.stderr.includes(c)),
+				false,
+				JSON.stringify(r.stderr),
 			);
 			assert.equal(existsSync(f.record), false);
 		}
@@ -1137,6 +1272,9 @@ describe("CI workflows", () => {
 				.split('[tools.gitleaks."platforms.linux-arm64"]\n')[1]
 				?.split("\n\n")[0] ?? "";
 		const url = section.match(/^url = "([^"]+)"$/mu)?.[1] ?? "";
+		const version =
+			lockText.match(/^\[\[tools\.gitleaks\]\]\nversion = "([^"]+)"$/mu)?.[1] ??
+			"";
 		const sum =
 			section.match(/^checksum = "sha256:([0-9a-f]{64})"$/mu)?.[1] ?? "";
 		const BINARY_SUM = /^GATE_GITLEAKS_BIN_SHA256_LINUX_ARM64=[0-9a-f]{64}$/mu;
@@ -1188,6 +1326,7 @@ describe("CI workflows", () => {
 					"https://github.com/gitleaks/gitleaks/releases/download/",
 				),
 			);
+			assert.ok(version && url.includes(`/v${version}/`), url);
 			assert.ok(sum);
 			const binary = gateLib.match(BINARY_SUM)?.[0].split("=")[1];
 			assert.ok(binary);
@@ -1215,10 +1354,6 @@ describe("CI workflows", () => {
 		});
 
 		it("refuses a url other than the locked version's official release archive, compared literally", () => {
-			const version = lockText.match(
-				/^\[\[tools\.gitleaks\]\]\nversion = "([^"]+)"$/mu,
-			)?.[1];
-			assert.ok(version && url.includes(`/v${version}/`));
 			for (const other of [
 				// curl normalises the dot-segments, which then reach another repository's release.
 				`https://github.com/gitleaks/gitleaks/releases/download/../../../../attacker/tools/releases/download/v${version}/gitleaks_${version}_linux_arm64.tar.gz`,
@@ -1242,10 +1377,6 @@ describe("CI workflows", () => {
 		});
 
 		it("refuses a locked version that is not plain x.y.z, even when the url follows it", () => {
-			const version = lockText.match(
-				/^\[\[tools\.gitleaks\]\]\nversion = "([^"]+)"$/mu,
-			)?.[1];
-			assert.ok(version && url.includes(`/v${version}/`));
 			for (const bad of [
 				// The literal compare alone would pass: the dot-segments are in both the version and the url,
 				// and curl resolves them to another repository's release.

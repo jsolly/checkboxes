@@ -31,7 +31,7 @@ for tool in "$@"; do
     continue
   }
   if [[ "$bin" != "$installs"/*/"$want"/* ]]; then
-    echo "✗ $tool resolves to $bin, not to the $tool $want install under $installs" >&2
+    printf '✗ %s resolves to %q, not to the %s %s install under %q\n' "$tool" "$bin" "$tool" "$want" "$installs" >&2
     failed=1
     continue
   fi
