@@ -1157,7 +1157,7 @@ describe("CI's check that mise-action's tools run from mise's install directorie
 		assert.equal(shimmed.status, 1);
 		assertIncludes(shimmed.stderr, `PATH holds the shims directory ${shims}`);
 		assert.equal(check(f, [], `${f.bin}:/usr/bin:/bin`).status, 2);
-		assert.equal(existsSync(f.record), false);
+		assert.deepEqual(readdirSync(dirname(f.record)), []);
 		assert.deepEqual(readdirSync(f.state), []);
 	});
 
@@ -1203,7 +1203,7 @@ describe("CI's check that mise-action's tools run from mise's install directorie
 			assertIncludes(r.stderr, refusal);
 			assert.equal(r.stderr.includes("\r"), false, JSON.stringify(r.stderr));
 			assert.equal(r.stderr.includes(esc), false, JSON.stringify(r.stderr));
-			assert.equal(existsSync(f.record), false);
+			assert.deepEqual(readdirSync(dirname(f.record)), []);
 		}
 		// The installs directory it names comes from MISE_DATA_DIR, so it prints escaped too.
 		const data = run(
@@ -1220,7 +1220,7 @@ describe("CI's check that mise-action's tools run from mise's install directorie
 			JSON.stringify(data.stderr),
 		);
 		assert.equal(data.stderr.includes(esc), false, JSON.stringify(data.stderr));
-		assert.equal(existsSync(f.record), false);
+		assert.deepEqual(readdirSync(dirname(f.record)), []);
 		assert.deepEqual(readdirSync(f.state), []);
 	});
 
@@ -1267,7 +1267,7 @@ describe("CI's check that mise-action's tools run from mise's install directorie
 				JSON.stringify(result.stderr),
 			);
 		}
-		assert.equal(existsSync(f.record), false);
+		assert.deepEqual(readdirSync(dirname(f.record)), []);
 		assert.deepEqual(readdirSync(f.state), []);
 	});
 
@@ -1304,7 +1304,7 @@ describe("CI's check that mise-action's tools run from mise's install directorie
 				);
 			}
 		}
-		assert.equal(existsSync(f.record), false);
+		assert.deepEqual(readdirSync(dirname(f.record)), []);
 		assert.deepEqual(readdirSync(f.state), []);
 	});
 
@@ -1332,7 +1332,7 @@ describe("CI's check that mise-action's tools run from mise's install directorie
 				false,
 				JSON.stringify(r.stderr),
 			);
-			assert.equal(existsSync(f.record), false);
+			assert.deepEqual(readdirSync(dirname(f.record)), []);
 		}
 		assert.deepEqual(readdirSync(f.state), []);
 	});
@@ -1369,7 +1369,7 @@ describe("CI's check that mise-action's tools run from mise's install directorie
 			assert.equal(r.stderr.includes("bad interpreter"), false, r.stderr);
 			assert.equal(r.stderr.includes("\r"), false, JSON.stringify(r.stderr));
 			assert.equal(r.stderr.includes(esc), false, JSON.stringify(r.stderr));
-			assert.equal(existsSync(f.record), false);
+			assert.deepEqual(readdirSync(dirname(f.record)), []);
 		}
 		assert.deepEqual(readdirSync(f.state), []);
 	});
@@ -1444,7 +1444,7 @@ describe("CI's check that mise-action's tools run from mise's install directorie
 			);
 			// Neither setup nor its fixes: CI cannot run repository setup.
 			assert.equal(r.stderr.includes("setup"), false, `${label}: ${r.stderr}`);
-			assert.equal(existsSync(f.record), false, label);
+			assert.deepEqual(readdirSync(dirname(f.record)), [], label);
 		}
 		// A record directory that cannot be created: here a file stands where it would go.
 		rmSync(join(f.repo, ".git/pinned-tools"), { recursive: true });
@@ -1486,7 +1486,7 @@ describe("CI's check that mise-action's tools run from mise's install directorie
 			assertIncludes(r.stderr, refusal);
 			assert.equal(r.stderr.includes("\r"), false, JSON.stringify(r.stderr));
 			assert.equal(r.stderr.includes(esc), false, JSON.stringify(r.stderr));
-			assert.equal(existsSync(f.record), false);
+			assert.deepEqual(readdirSync(dirname(f.record)), []);
 		}
 		assert.deepEqual(readdirSync(f.state), []);
 	});
@@ -1526,7 +1526,7 @@ describe("CI's check that mise-action's tools run from mise's install directorie
 		assert.equal(r.stderr.includes("install_args"), false, r.stderr);
 		assert.equal(r.stderr.includes("setup-agent-environment"), false, r.stderr);
 		assert.equal(existsSync(ran), false);
-		assert.equal(existsSync(f.record), false);
+		assert.deepEqual(readdirSync(dirname(f.record)), []);
 		assert.deepEqual(readdirSync(f.state), []);
 	});
 });
