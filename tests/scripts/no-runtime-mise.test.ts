@@ -1224,6 +1224,90 @@ describe("CI's check that mise-action's tools run from mise's install directorie
 		assert.deepEqual(readdirSync(f.state), []);
 	});
 
+	it("prints a mise.lock version escaped, so a control character in the lock cannot disguise the refusal", () => {
+		const esc = String.fromCharCode(27);
+		const locked = `${UV_VERSION}${esc}[2K\rok`;
+		/** `locked` as Bash's printf %q writes it. */
+		const escapedLocked = `$'${UV_VERSION}\\E[2K\\rok'`;
+		const f = fixture();
+		rmSync(f.record);
+		writeFileSync(
+			join(f.repo, "mise.lock"),
+			MISE_LOCK.replace(`version = "${UV_VERSION}"`, `version = "${locked}"`),
+		);
+		// The uv installed at the locked version's directory is not under one named for the lock's.
+		const resolved = check(f, ["uv"], `${f.uvDir}:${f.bin}:/usr/bin:/bin`);
+		// And a uv whose report differs from the lock's version is refused by gate-lib for it.
+		const reported = run(f, [
+			"-c",
+			'source gate/gate-lib.sh && gate__require_locked_version . uv "$1"',
+			"fixture",
+			join(f.uvDir, "uv"),
+		]);
+		for (const [result, refusal] of [
+			[
+				resolved,
+				`✗ uv resolves to ${join(f.uvDir, "uv")}, not to the uv ${escapedLocked} install under`,
+			],
+			[
+				reported,
+				`reports uv ${UV_VERSION}, but mise.lock pins uv ${escapedLocked}. Fix: bash scripts/setup-agent-environment.sh`,
+			],
+		] as const) {
+			assert.equal(result.status, 1, result.stderr);
+			assertIncludes(result.stderr, refusal);
+			assert.equal(
+				result.stderr.includes("\r"),
+				false,
+				JSON.stringify(result.stderr),
+			);
+			assert.equal(
+				result.stderr.includes(esc),
+				false,
+				JSON.stringify(result.stderr),
+			);
+		}
+		assert.equal(existsSync(f.record), false);
+		assert.deepEqual(readdirSync(f.state), []);
+	});
+
+	it("prints the versions of a tool's extra mise.lock entries escaped, so a control character in one cannot disguise the refusal", () => {
+		const esc = String.fromCharCode(27);
+		const csi = String.fromCharCode(0x9b);
+		const locked = `${UV_VERSION}${esc}[2K\rok${csi}`;
+		/** Both versions as Bash's printf %q writes them, one per line. */
+		const found = `$'${UV_VERSION}\\n${UV_VERSION}\\E[2K\\rok\\302\\233'`;
+		const f = fixture();
+		rmSync(f.record);
+		writeFileSync(
+			join(f.repo, "mise.lock"),
+			`${MISE_LOCK}\n[[tools.uv]]\nversion = "${locked}"\n`,
+		);
+		// CI's check and gate-lib's lookup each refuse the second entry.
+		const checked = check(f, ["uv"], `${f.uvDir}:${f.bin}:/usr/bin:/bin`);
+		const looked = run(f, [
+			"-c",
+			"source gate/gate-lib.sh && gate__locked_version . uv",
+			"fixture",
+		]);
+		for (const result of [checked, looked]) {
+			assert.equal(result.status, 1, result.stderr);
+			assertIncludes(
+				result.stderr,
+				`✗ pinned tools: mise.lock must hold exactly one entry for uv (found: ${found}). Fix: `,
+			);
+			for (const raw of ["\r", esc, csi]) {
+				assert.equal(
+					result.stderr.includes(raw),
+					false,
+					JSON.stringify(result.stderr),
+				);
+			}
+		}
+		assert.equal(existsSync(f.record), false);
+		assert.deepEqual(readdirSync(f.state), []);
+	});
+
 	it("fails the job, recording nothing, when an install directory's name holds a newline, a carriage return or another control character", () => {
 		const f = fixture();
 		rmSync(f.record);
@@ -1566,7 +1650,7 @@ const ALLOWED: { file: string; line: string; reason: string }[] = [
 	},
 	{
 		file: "gate/gate-lib.sh",
-		line: `echo "✗ pinned tools: mise.lock must hold exactly one entry for $2 (found: \${versions:-none}). \${3:-Fix: edit the pin in .mise.toml, run 'mise lock', then rerun repository setup}" >&2`,
+		line: `printf '✗ pinned tools: mise.lock must hold exactly one entry for %q (found: %q). %s\\n' "$2" "\${versions:-none}" "\${3:-Fix: edit the pin in .mise.toml, run 'mise lock', then rerun repository setup}" >&2`,
 		reason:
 			"the lock refusal names the exact pin-maintenance command a person runs to regenerate mise.lock: a message, not a call",
 	},

@@ -41,7 +41,8 @@ for tool in "$@"; do
     continue
   }
   if [[ "$bin" != "$installs"/*/"$want"/* ]]; then
-    printf "✗ %s resolves to %q, not to the %s %s install under %q. Fix: add %s to the install_args of the job's mise-action step before this check, with add_shims_to_path: false, and put no other %s on PATH ahead of it\n" "$tool" "$bin" "$tool" "$want" "$installs" "$tool" "$tool" >&2
+    # The locked version comes from mise.lock, which a pull request can change, so it prints escaped.
+    printf "✗ %s resolves to %q, not to the %s %q install under %q. Fix: add %s to the install_args of the job's mise-action step before this check, with add_shims_to_path: false, and put no other %s on PATH ahead of it\n" "$tool" "$bin" "$tool" "$want" "$installs" "$tool" "$tool" >&2
     failed=1
     continue
   fi

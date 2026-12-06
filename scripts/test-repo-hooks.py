@@ -619,6 +619,12 @@ def _bash() -> str:
     return found.stdout
 
 
+def _printf_q(text: str) -> str:
+    """`text` as Bash's printf %q writes it."""
+    return subprocess.run([_bash(), '-c', 'printf %q "$1"', '_', text], text=True,
+                          capture_output=True, check=True).stdout
+
+
 class PinnedToolsSetup(unittest.TestCase):
     """Setup runs mise only to install, records each tool's install directory and prints one PATH line."""
 
@@ -706,6 +712,128 @@ class PinnedToolsSetup(unittest.TestCase):
         self.assertFalse(f['env_file'].exists())
         self.assertNotIn('export PATH=', result.stdout)
 
+    def test_setup_prints_a_tool_without_this_platforms_build_escaped(self):
+        # A tool .mise.toml names and mise.lock pins with no build for this platform is skipped with a
+        # bullet. Its name and version come from those files, so a control character in either prints
+        # escaped and cannot rewrite the line.
+        f = self.fixture(('linux-x64', 'linux-arm64', 'macos-arm64'))
+        name, version = 'x\x1b[2K\rok', '1\x1b[2K\r2'
+        (f['root'] / '.mise.toml').write_text(f['toml'] + f'"{name}" = "1"\n')
+        (f['root'] / 'mise.lock').write_text(f['lock'] + f'\n[[tools."{name}"]]\nversion = "{version}"\n')
+        # Bytes, decoded without newline translation, so a raw carriage return would stay visible.
+        result = subprocess.run(f['command'], env=f['env'], capture_output=True)
+        stdout = result.stdout.decode()
+        self.assertEqual(result.returncode, 0, result.stderr.decode())
+        platform = {('Linux', 'x86_64'): 'linux-x64', ('Linux', 'aarch64'): 'linux-arm64',
+                    ('Linux', 'arm64'): 'linux-arm64', ('Darwin', 'arm64'): 'macos-arm64'}[
+            (os.uname().sysname, os.uname().machine)]
+
+        self.assertIn(f'• {_printf_q(name)} {_printf_q(version)}: mise.lock has no {platform} build; not installed on this host',
+                      stdout.split('\n'))
+        self.assertNotIn('\x1b', stdout)
+        self.assertNotIn('\r', stdout)
+        self.assertIn(f'export PATH="{f["installed"]}:$PATH"', stdout.split('\n'))
+
+    def test_setup_refusals_print_a_locked_version_escaped(self):
+        # TOML strings may hold C1 controls, so a version such as 0.12.22<U+009B>2K parses and could reach
+        # setup's refusals once mise installed it. Each one names the tool and version escaped.
+        version = '0.12.22\u009b2K'
+
+        label = f'uv@{_printf_q(version)}'
+        for name in ('elsewhere', 'listed', 'missing', 'empty'):
+            with self.subTest(name):
+                f = self.fixture(('linux-x64', 'linux-arm64', 'macos-arm64'))
+                (f['root'] / 'mise.lock').write_text(
+                    f['lock'].replace('version = "0.12.22"', f'version = "{version}"'), encoding='utf-8')
+                env = dict(f['env'], MISE_DATA_DIR=str(f['data']))
+                root = f['data'] / 'installs' / 'uv' / version
+                if name == 'elsewhere':
+                    # The uv mise lists reports 0.12.22 and lies outside the locked version's root.
+                    expected = [f'but mise.lock pins uv {_printf_q(version)}. (the {label} install). Fix: ',
+                                f'so delete nothing by hand: run mise uninstall {label}, then rerun']
+                elif name == 'listed':
+                    # mise lists an install directory under the locked version's root, which holds the C1 byte.
+                    (root / '.mise-bins').mkdir(parents=True)
+                    env['FIXTURE_UV_DIR'] = str(root / '.mise-bins')
+                    expected = [f'({label}, as mise bin-paths printed it). Fix: point MISE_DATA_DIR']
+                elif name == 'missing':
+                    # A listed absolute directory that does not exist gets the reinstall fix.
+                    env['FIXTURE_UV_DIR'] = str(root / '.mise-bins')
+                    expected = [f'({label}, as mise bin-paths printed it). Fix: delete {_printf_q(str(root))}']
+                else:
+                    # A listed directory that holds no uv.
+                    empty = f['data'] / 'empty'
+                    empty.mkdir()
+                    env['FIXTURE_UV_DIR'] = str(empty)
+                    expected = [f'✗ no executable uv in the {label} install directories: {_printf_q(str(empty))}. Fix: ']
+                # Bytes, so the check sees exactly what reached the terminal.
+                result = subprocess.run(f['command'], env=env, capture_output=True)
+                stderr = result.stderr.decode()
+                self.assertNotEqual(result.returncode, 0, result.stdout.decode())
+                for text in expected:
+                    self.assertIn(text, stderr)
+                self.assertNotIn('\u009b', stderr)
+                self.assertFalse((f['root'] / '.git' / 'pinned-tools').exists())
+
+    def test_setup_refuses_a_tool_without_a_lock_entry_escaped(self):
+        # A tool .mise.toml names that mise.lock does not pin is refused, its name printed escaped.
+        f = self.fixture(('linux-x64', 'linux-arm64', 'macos-arm64'))
+        name = 'x\x1b[2K\rok'
+        (f['root'] / '.mise.toml').write_text(f['toml'] + f'"{name}" = "1"\n')
+        # Bytes, decoded without newline translation, so a raw carriage return would stay visible.
+        result = subprocess.run(f['command'], env=f['env'], capture_output=True)
+        stderr = result.stderr.decode()
+        self.assertNotEqual(result.returncode, 0, result.stdout.decode())
+        self.assertIn(f'✗ pinned tools: mise.lock must hold exactly one entry for {_printf_q(name)} (found: none). '
+                      "Fix: edit the pin in .mise.toml, run 'mise lock', then rerun repository setup", stderr)
+        self.assertNotIn('\x1b', stderr)
+        self.assertNotIn('\r', stderr)
+        self.assertFalse((f['root'] / '.git' / 'pinned-tools').exists())
+
+    def test_setup_refuses_a_tool_without_a_version_check_escaped(self):
+        # A tool whose install directory holds an executable of its name reaches gate-lib's version check,
+        # which has no pattern for it. The name comes from .mise.toml, so it prints escaped.
+        f = self.fixture(('linux-x64', 'linux-arm64', 'macos-arm64'))
+        name = 'x\x1b[2K\rok'
+        (f['root'] / '.mise.toml').write_text(f['toml'] + f'"{name}" = "1"\n')
+        (f['root'] / 'mise.lock').write_text(
+            f['lock'] + f'\n[[tools."{name}"]]\nversion = "1"\n' +
+            ''.join(f'\n[tools."{name}"."platforms.{platform}"]\nurl = "https://example.invalid/x"\n'
+                    for platform in ('linux-x64', 'linux-arm64', 'macos-arm64')))
+        (f['installed'] / name).write_text('#!/usr/bin/env bash\necho 1\n')
+        (f['installed'] / name).chmod(0o755)
+        # Bytes, decoded without newline translation, so a raw carriage return would stay visible.
+        result = subprocess.run(f['command'], env=f['env'], capture_output=True)
+        stderr = result.stderr.decode()
+        self.assertNotEqual(result.returncode, 0, result.stdout.decode())
+        self.assertIn(f'✗ pinned tools: no version check for {_printf_q(name)}. Fix: add a pattern for '
+                      f'{_printf_q(name)} to gate__reported_version in gate/gate-lib.sh', stderr)
+        self.assertNotIn('\x1b', stderr)
+        self.assertNotIn('\r', stderr)
+        self.assertFalse((f['root'] / '.git' / 'pinned-tools').exists())
+
+    def test_setup_refuses_a_tool_without_an_executable_escaped(self):
+        # A tool with this platform's build whose install directories hold no executable of its name is
+        # refused. The name comes from .mise.toml, so a control character in it prints escaped.
+        f = self.fixture(('linux-x64', 'linux-arm64', 'macos-arm64'))
+        name = 'x\x1b[2K\rok'
+        (f['root'] / '.mise.toml').write_text(f['toml'] + f'"{name}" = "1"\n')
+        (f['root'] / 'mise.lock').write_text(
+            f['lock'] + f'\n[[tools."{name}"]]\nversion = "1"\n' +
+            ''.join(f'\n[tools."{name}"."platforms.{platform}"]\nurl = "https://example.invalid/x"\n'
+                    for platform in ('linux-x64', 'linux-arm64', 'macos-arm64')))
+        # Bytes, decoded without newline translation, so a raw carriage return would stay visible.
+        result = subprocess.run(f['command'], env=f['env'], capture_output=True)
+        stderr = result.stderr.decode()
+        self.assertNotEqual(result.returncode, 0, result.stdout.decode())
+        label = f'{_printf_q(name)}@1'
+        self.assertIn(f'✗ no executable {_printf_q(name)} in the {label} install directories: '
+                      f'{_printf_q(str(f["installed"]))}. Fix: ', stderr)
+        self.assertIn(f'run mise uninstall {label}, then rerun', stderr)
+        self.assertNotIn('\x1b', stderr)
+        self.assertNotIn('\r', stderr)
+        self.assertFalse((f['root'] / '.git' / 'pinned-tools').exists())
+
     def test_each_setup_refusal_names_a_fix_that_does_not_loop_back_into_setup(self):
         """Every refusal while recording the pinned tools ends with a Fix: for someone already running setup.
         The checkout and install paths hold a space, so each path a refusal names is checked escaped
@@ -774,7 +902,7 @@ class PinnedToolsSetup(unittest.TestCase):
             stale(f['installed'] / 'uv')
             return (f"(the uv@0.12.22 install). Fix: {q(f['installed'] / 'uv')} is not under mise's "
                     f"{q(data / 'installs' / 'uv' / '0.12.22')}, so delete nothing by hand: run "
-                    f"'mise uninstall uv@0.12.22', {rerun}, which reinstalls it")
+                    f"mise uninstall uv@0.12.22, {rerun}, which reinstalls it")
 
         def wrong_version_under_a_linked_version_root(f):
             # mise link makes the version root a link to an install elsewhere: deleting the root
