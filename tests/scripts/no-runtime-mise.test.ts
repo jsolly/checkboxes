@@ -789,6 +789,78 @@ describe("pinned tools run without mise", () => {
 		}
 	});
 
+	it("refuses a C1 control, a line separator or malformed UTF-8 in a directory name under any locale, and accepts other non-ASCII names", () => {
+		// [[:cntrl:]] depends on the locale: under LC_ALL=C it misses both U+009B (CSI, bytes c2 9b) and a
+		// raw 0x9b byte, which an 8-bit terminal also reads as CSI. The check reads the name as bytes, so
+		// each is refused in either locale, while "日本" passes although its UTF-8 bytes (e6 97 a5 e6 9c
+		// ac) hold 0x97 and 0x9c. Each name is given as printf %b escapes, since a raw 0x9b is not UTF-8.
+		const f = fixture();
+		const check = (name: string, locale: string) =>
+			run(
+				f,
+				[
+					"-c",
+					'printf -v dir "%s/x%bok" "$1" "$2"; mkdir -p -- "$dir"; source gate/gate-lib.sh && gate__check_pinned_dir "$dir" "Fix: rename it"',
+					"fixture",
+					f.root,
+					name,
+				],
+				undefined,
+				{ LC_ALL: locale },
+			);
+		// [name, as printf %q prints it]: the whole refusal is compared, so no raw byte reaches it.
+		const refused = [
+			["\\302\\233", "\\302\\233"], // U+009B, CSI
+			["\\233", "\\233"], // a raw 0x9b byte
+			["\\033", "\\E"], // ESC
+			["\\177", "\\177"], // DEL
+			["\\300\\233", "\\300\\233"], // an overlong two-byte form of ESC
+			["\\340\\200\\233", "\\340\\200\\233"], // an overlong three-byte form of ESC
+			["\\355\\240\\200", "\\355\\240\\200"], // the surrogate U+D800
+			["\\360\\217\\277\\277", "\\360\\217\\277\\277"], // an overlong four-byte form of U+FFFF
+			["\\364\\220\\200\\200", "\\364\\220\\200\\200"], // U+110000, past Unicode
+			["\\303", "\\303"], // a lead byte with no continuation
+			["\\200", "\\200"], // a continuation byte with no lead
+			["\\342\\200\\250", "\\342\\200\\250"], // U+2028, line separator
+			["\\342\\200\\251", "\\342\\200\\251"], // U+2029, paragraph separator
+		] as const;
+		const accepted = [
+			"café",
+			"日本",
+			"\\360\\237\\230\\200", // U+1F600, a four-byte form under the f0 lead
+			"\\364\\217\\277\\277", // U+10FFFF, the last code point
+			"\\355\\237\\277", // U+D7FF, just below the surrogates
+			"\\340\\240\\200", // U+0800, the first three-byte form
+			"\\361\\200\\200\\200", // U+40000, under the f1-f3 leads
+			"\\341\\200\\200", // U+1000, under the e1 lead
+			"\\342\\200\\231", // U+2019, right single quote, beside the refused separators
+			"\\342\\200\\252", // U+202A, a format character, out of scope
+			"\\342\\206\\222", // U+2192, under the e2 lead past U+203F
+			"\\357\\277\\275", // U+FFFD, under the ef lead
+			"\\356\\200\\200", // U+E000, under the ee lead
+			"\\342\\201\\200", // U+2040, the first under the e2 81 second byte
+			"\\342\\277\\277", // U+2FFF, the last under the e2 lead
+			"\\343\\201\\202", // U+3042, under the e3 end of the e3-ec leads
+			"\\354\\225\\210", // U+C548, under the ec end of the e3-ec leads
+		];
+		for (const locale of ["C", "C.UTF-8"]) {
+			for (const [name, shown] of refused) {
+				const r = check(name, locale);
+				assert.notEqual(r.status, 0, `${locale} ${name}`);
+				assert.equal(
+					r.stderr,
+					`✗ pinned tools: install directory $'${f.root}/x${shown}ok' holds a character PATH or the export line cannot carry. Fix: rename it\n`,
+					`${locale} ${name}`,
+				);
+			}
+			for (const name of accepted) {
+				const r = check(name, locale);
+				assert.equal(r.status, 0, `${locale} ${name}: ${r.stderr}`);
+				assert.equal(r.stderr, "", `${locale} ${name}`);
+			}
+		}
+	});
+
 	it("prints a tool found outside the recorded directories escaped", () => {
 		const esc = String.fromCharCode(27);
 		const f = fixture({ recordNode: false });

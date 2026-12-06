@@ -101,9 +101,11 @@ record_pinned_tools() (
     mapfile -t listed <<<"$paths"
     found=""
     for dir in "${listed[@]}"; do
-      # A missing bin directory is a broken install; a name PATH cannot carry, or a shims directory,
-      # comes from the data directory.
-      if [[ "$dir" != /* || ! -d "$dir" ]]; then
+      # A missing absolute bin directory is a broken install, which a reinstall repairs. A relative
+      # one, existing or not, comes from a relative MISE_DATA_DIR, which a reinstall would recreate
+      # just as relative (so a delete Fix would loop); it, a name PATH cannot carry and a shims
+      # directory are all fixed in the data directory.
+      if [[ "$dir" == /* && ! -d "$dir" ]]; then
         dir_fix="$(reinstall_fix "$tool" "$version" "$dir")"
       else
         dir_fix="Fix: point MISE_DATA_DIR at a plain absolute directory that is not a shims directory, then rerun bash scripts/setup-agent-environment.sh"
