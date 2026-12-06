@@ -118,7 +118,7 @@ gate__verify_gitleaks_bin() { # <binary>
   fi
   actual="$(gate__sha256_stdin <"$1")" || return 1
   if [[ "$actual" != "$expected" ]]; then
-    echo "✗ gitleaks checksum mismatch for $1 ($platform): it is not the official $GATE_GITLEAKS_VERSION release binary. Fix: $(gate__cli_hint gitleaks), then put the export PATH line it prints first on PATH" >&2
+    printf '✗ gitleaks checksum mismatch for %q (%s): it is not the official %s release binary. Fix: %s, then put the export PATH line it prints first on PATH\n' "$1" "$platform" "$GATE_GITLEAKS_VERSION" "$(gate__cli_hint gitleaks)" >&2
     return 1
   fi
 }
@@ -487,10 +487,10 @@ gate__reported_version() { # <tool> <bin>
     osv-scanner) pattern='^osv-scanner version: ([0-9][0-9.]*)' ;;
     *) echo "✗ pinned tools: no version check for $1; add one to gate__reported_version" >&2; return 1 ;;
   esac
-  out="$("$2" "${args[@]}")" || { echo "✗ pinned tools: $2 ${args[*]} failed" >&2; return 1; }
+  out="$("$2" "${args[@]}")" || { printf '✗ pinned tools: %q %s failed\n' "$2" "${args[*]}" >&2; return 1; }
   # A multi-line report (OSV-Scanner's) is read as one line.
   out="${out//$'\n'/ }"
-  [[ "$out" =~ $pattern ]] || { echo "✗ pinned tools: cannot read a version from $2 ${args[*]}: $out" >&2; return 1; }
+  [[ "$out" =~ $pattern ]] || { printf '✗ pinned tools: cannot read a version from %q %s: %q\n' "$2" "${args[*]}" "$out" >&2; return 1; }
   printf '%s' "${BASH_REMATCH[1]}"
 }
 
@@ -501,19 +501,20 @@ gate__reported_version() { # <tool> <bin>
 # PATH entry splits it and puts an empty entry, the current directory, on PATH. It is never a shims directory. Setup checks each directory before recording it;
 # the reader again.
 gate__check_pinned_dir() { # <dir> [<hint>]: <hint> ends each refusal (default: the setup fix)
-  local hint="${2:-Fix: bash scripts/setup-agent-environment.sh}"
+  local why hint="${2:-Fix: bash scripts/setup-agent-environment.sh}"
   if [[ "$1" != /* || ! -d "$1" ]]; then
-    echo "✗ pinned tools: install directory '$1' is not an existing absolute directory. $hint" >&2
-    return 1
+    why="is not an existing absolute directory"
+  elif gate__is_shims_dir "$1"; then
+    why="is a shims directory, whose tools run the version manager"
+  elif [[ "$1" == *[:\"\$\`\\]* || "$1" == *[[:cntrl:]]* ]]; then
+    why="holds a character PATH or the export line cannot carry"
+  else
+    return 0
   fi
-  if gate__is_shims_dir "$1"; then
-    echo "✗ pinned tools: install directory '$1' is a shims directory, whose tools run the version manager. $hint" >&2
-    return 1
-  fi
-  if [[ "$1" == *[:\"\$\`\\]* || "$1" == *[[:cntrl:]]* ]]; then
-    echo "✗ pinned tools: install directory '$1' holds a character PATH or the export line cannot carry. $hint" >&2
-    return 1
-  fi
+  # The one refusal prints the name escaped (printf %q), so a control character in it cannot rewrite
+  # the line that refuses it.
+  printf '✗ pinned tools: install directory %q %s. %s\n' "$1" "$why" "$hint" >&2
+  return 1
 }
 
 # Require <bin> to be <tool> at exactly its mise.lock version. The secrets scanner's bytes are checked
@@ -524,7 +525,7 @@ gate__require_locked_version() { # <root> <tool> <bin> [<hint>]: <hint> ends the
   if [[ "$2" == gitleaks ]]; then gate__verify_gitleaks_bin "$3" || return 1; fi
   have="$(gate__reported_version "$2" "$3")" || return 1
   [[ "$have" == "$want" ]] || {
-    echo "✗ pinned tools: $3 reports $2 $have, but mise.lock pins $2 $want. $hint" >&2
+    printf '✗ pinned tools: %q reports %s %s, but mise.lock pins %s %s. %s\n' "$3" "$2" "$have" "$2" "$want" "$hint" >&2
     return 1
   }
 }
@@ -570,12 +571,12 @@ gate_refuse_mise_shims() {
   IFS=: read -r -d '' -a entries < <(printf '%s\0' "$PATH") || true
   for entry in "${entries[@]}"; do
     if [[ "$entry" == "~"* ]]; then
-      echo "✗ PATH entry $entry starts with ~, which only Bash expands, so it cannot be checked for a shims directory." >&2
+      printf '✗ PATH entry %q starts with ~, which only Bash expands, so it cannot be checked for a shims directory.\n' "$entry" >&2
       tilde=1
       continue
     fi
     gate__is_shims_dir "$entry" || continue
-    echo "✗ PATH holds the shims directory $entry. Tools run from their install directories, never through a shim." >&2
+    printf '✗ PATH holds the shims directory %q. Tools run from their install directories, never through a shim.\n' "$entry" >&2
     found=1
   done
   ((tilde == 0)) || echo "  Fix: write each such PATH entry as an absolute path." >&2
@@ -619,7 +620,7 @@ gate_use_pinned_tools() { # [<tool>…]
       return 1
     }
     [[ -n "${recorded[$(dirname "$bin")]:-}" ]] || {
-      echo "✗ pinned tools: $tool resolves to $bin, outside the recorded pinned directories. Fix: bash scripts/setup-agent-environment.sh" >&2
+      printf '✗ pinned tools: %s resolves to %q, outside the recorded pinned directories. Fix: bash scripts/setup-agent-environment.sh\n' "$tool" "$bin" >&2
       return 1
     }
     gate__require_locked_version "$root" "$tool" "$bin" || return 1

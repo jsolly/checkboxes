@@ -721,7 +721,7 @@ class PinnedToolsSetup(unittest.TestCase):
                  (str(link), f'PATH holds the shims directory {link}', {}),
                  (str(own_data / 'shims'), f'PATH holds the shims directory {own_data / "shims"}', own),
                  (f'/tmp/a\nb:{shims}', f'PATH holds the shims directory {shims}', {}),
-                 ('~/.mise/shims', 'PATH entry ~/.mise/shims starts with ~, which only Bash expands', own)]
+                 ('~/.mise/shims', 'PATH entry \\~/.mise/shims starts with ~, which only Bash expands', own)]
         for entry, message, extra in cases:
             with self.subTest(entry=entry):
                 env = dict(f['env'], PATH=f'{entry}:{stubs}', **extra)
