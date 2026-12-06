@@ -2,6 +2,7 @@
 
 ## 2026-12-06
 
+- CI's range secrets scan test gains a gitleaks version that ends in a plain `x.y.z` after a dot-segment path, so dropping the version regex's `^` anchor fails a test. Test-only.
 - Every refusal that names a tool or install path prints it escaped with `printf %q`, so an escape sequence or carriage return in a directory name cannot erase or disguise the line that refuses it. `gate__check_pinned_dir` now has one refusal line for its three reasons (not an existing absolute directory, a shims directory, a character PATH or the export line cannot carry). The path is escaped too in `gate__require_locked_version`'s version mismatch, `gate__reported_version`'s failed or unreadable report (the report itself escaped as well), `gate__verify_gitleaks_bin`'s checksum mismatch, `gate_use_pinned_tools`' tool outside the record, `gate_refuse_mise_shims`' `~` and shims PATH entries, and `scripts/check-mise-installs.sh`'s tool outside mise's installs, with the installs directory it names. Tests cover a name holding `ESC [2K CR` on each of these routes and check no raw control byte reaches the output. The gitleaks lock tests read the locked version once, beside the url and checksum.
 
 ## 2026-12-05
