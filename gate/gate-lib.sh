@@ -90,10 +90,11 @@ gate__on_commit_err() {
 }
 
 # The gitleaks release this gate pins. CI installs and downloads gitleaks from the .mise.toml pin
-# and its mise.lock entries (the range scan reads its archive URL and checksum there). Releases
-# differ in their default rules, so a scan on another release can pass here and fail in CI, or the
-# reverse. Update this release and the binary hashes, which verify the binary on PATH, together with
-# the .mise.toml gitleaks pin and its mise.lock entries.
+# and its mise.lock entries: the range scan in .github/workflows/ci.yml reads its archive URL and
+# checksum there, and installs the binary only when it matches GATE_GITLEAKS_BIN_SHA256_LINUX_ARM64
+# below. Releases differ in their default rules, so a scan on another release can pass here and fail
+# in CI, or the reverse. Update this release and the binary hashes, which verify the binary on PATH,
+# together with the .mise.toml gitleaks pin and its mise.lock entries.
 GATE_GITLEAKS_VERSION=8.24.2
 GATE_GITLEAKS_BIN_SHA256_DARWIN_ARM64=c75ea6f594e0a857efa1220fa08088b55e1465a32ab00cfc7aa2ec64cec031fe
 GATE_GITLEAKS_BIN_SHA256_LINUX_X64=64805175c8f88959587ba6afc58210401088206a27ba582cfbb98791137d6208
@@ -493,10 +494,12 @@ gate__reported_version() { # <tool> <bin>
   printf '%s' "${BASH_REMATCH[1]}"
 }
 
-# A pinned-tool install directory must be absolute and exist, and hold no character PATH (:) or the
-# export line setup prints (" $ ` \) cannot carry: a ':' in a PATH entry splits it and puts an empty
-# entry, the current directory, on PATH. It is never a shims directory. Setup checks each directory
-# before recording it; the reader again.
+# A pinned-tool install directory must be absolute and exist, and hold no character PATH (:), the
+# export line setup prints and appends to $CLAUDE_ENV_FILE (" $ ` \) or the one-directory-per-line
+# record cannot carry (any control character: a newline splits a record line, and a carriage return
+# or escape survives in the record and corrupts or disguises the printed export line): a ':' in a
+# PATH entry splits it and puts an empty entry, the current directory, on PATH. It is never a shims directory. Setup checks each directory before recording it;
+# the reader again.
 gate__check_pinned_dir() { # <dir> [<hint>]: <hint> ends each refusal (default: the setup fix)
   local hint="${2:-Fix: bash scripts/setup-agent-environment.sh}"
   if [[ "$1" != /* || ! -d "$1" ]]; then
@@ -507,7 +510,7 @@ gate__check_pinned_dir() { # <dir> [<hint>]: <hint> ends each refusal (default: 
     echo "✗ pinned tools: install directory '$1' is a shims directory, whose tools run the version manager. $hint" >&2
     return 1
   fi
-  if [[ "$1" == *[:\"\$\`\\]* ]]; then
+  if [[ "$1" == *[:\"\$\`\\]* || "$1" == *[[:cntrl:]]* ]]; then
     echo "✗ pinned tools: install directory '$1' holds a character PATH or the export line cannot carry. $hint" >&2
     return 1
   fi
