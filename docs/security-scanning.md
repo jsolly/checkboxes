@@ -2,11 +2,11 @@
 
 CI and standalone use run the same OSV check:
 `scripts/security-scanners.sh osv`. It runs the osv-scanner that `mise.lock`
-pins, from the install directory repository setup (or CI's
-`scripts/check-mise-installs.sh`) recorded, and judges `package-lock.json`. Pre-push runs ranged gitleaks only;
-Semgrep and OSV are required in PR CI. Staged gitleaks, zizmor and cfn-lint stay
-in the commit gate. CI runs these scanners on pull requests.
-The required `ci` job waits for their
+pins and judges `package-lock.json`. Pre-push runs ranged gitleaks only;
+Semgrep and OSV are required in PR CI. Staged gitleaks and zizmor run in the
+commit hook, cfn-lint in the full gate (`npm run gate`). The `ci` job's range
+gitleaks scan covers what a pull request adds and each push to main. CI runs
+these scanners on pull requests. The required `ci` job waits for their
 `security` aggregate and fails before checkout or dependency installation unless
 every scanner succeeded. Failed, cancelled and skipped scans cannot satisfy `ci`.
 Pushes to main and manual CI runs keep their existing gate without repeating the

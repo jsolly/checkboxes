@@ -6,10 +6,9 @@
 # names no signer, and scripts/test-osv-dispositions.py fails the gate if they remain. Recheck the
 # registry on each osv-scanner bump. Checksums and URLs still pin the download.
 # Semgrep and cfn-lint are not pinned here: scripts/security-scanners.sh owns their versions and
-# runs them through the pinned uv's uvx. Locally, mise runs only in scripts/setup-agent-environment.sh,
-# and CI only through jdx/mise-action; everything else runs these tools from the recorded install
-# directories. The node major here and package.json engines.node (Vercel's build and runtime Node)
-# change together.
+# runs them through the pinned uv's uvx. Locally the tools run through mise's shims (setup installs
+# them and prints the PATH line), and in CI from jdx/mise-action's install directories. The node major
+# here and package.json engines.node (Vercel's build and runtime Node) change together.
 # `locked` makes a pin missing from mise.lock fail the install with "is not in the lockfile"
 # instead of falling back to the GitHub API release lookup. `lockfile_platforms` lists the platforms
 # mise.lock records, so `mise lock` writes exactly those and a locked install works only on them.

@@ -14,6 +14,7 @@
 	],
 	"ignore": ["src/vendor/**"],
 	"ignoreDependencies": ["markdownlint-cli2"],
+	"ignoreBinaries": ["uvx"],
 	"astro": {
 		"config": ["config/app/astro.ts"]
 	},
