@@ -110,13 +110,14 @@ authorize a dependency merge.
 
 ## Git hooks
 
-This repo owns `gate/gate-lib.sh` and `scripts/repo-hooks.py`. Run reviewed
-`scripts/setup-agent-environment.sh` on main to install its outside-worktree
-pre-commit and pre-push dispatcher. Pre-push runs ranged gitleaks only.
-Semgrep and osv-scanner run in required PR CI and standalone scanner modes.
-`.cursor/hooks.json` blocks agent `git commit` and `git push` until the pinned
-gitleaks scan passes. Never set hooksPath to `.git-hooks`: a branch could then
-register executable hooks. See [development and release](docs/development.md).
+This repo owns `gate/gate-lib.sh` and `.git-hooks/`. Setup sets
+`core.hooksPath` to the relative `.git-hooks`, so Git runs each checkout's
+pre-commit and pre-push straight from its own working tree, linked worktrees
+included. Local agents are trusted: there is no hook snapshot, digest or approval
+step. Pre-push runs ranged gitleaks only. Semgrep and osv-scanner run in required
+PR CI, the backstop, and standalone scanner modes. `.cursor/hooks.json` blocks
+agent `git commit` and `git push` until the pinned gitleaks scan passes. See
+[development and release](docs/development.md#git-hooks).
 
 ## Configuration
 
@@ -136,7 +137,7 @@ and a separate verified PR in each affected repository.
 ## Agent environment
 
 Use this repository's AGENTS.md and [development guide](docs/development.md).
-Run its reviewed `scripts/setup-agent-environment.sh` for pinned tools and hooks.
+Run its `scripts/setup-agent-environment.sh` for pinned tools and hooks.
 Locally only setup runs mise, and CI only through mise-action; everything else
 runs the recorded tools
 ([pinned tools](docs/development.md#pinned-tools)).

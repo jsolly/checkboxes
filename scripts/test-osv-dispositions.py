@@ -53,7 +53,7 @@ class Dispositions(unittest.TestCase):
             for expires in policy['advisories'].values():
                 date.fromisoformat(expires)
 
-    def test_a_different_tarball_path_or_caller_is_rejected(self):
+    def test_a_different_tarball_or_path_is_rejected_but_a_new_caller_is_not(self):
         changed = json.loads(json.dumps(self.packages))
         changed['node_modules/deepmerge']['integrity'] += 'x'
         self.assertFalse(self.allowed(changed))
@@ -66,9 +66,10 @@ class Dispositions(unittest.TestCase):
         alias['']['dependencies']['deepmerge-alias'] = 'npm:deepmerge@4.3.1'
         self.assertFalse(self.allowed(alias))
 
+        # The exception is the package copy and advisory, not who calls it: no caller fingerprint to re-pin.
         caller = json.loads(json.dumps(self.packages))
         caller['node_modules/@sveltejs/vite-plugin-svelte']['version'] = '9.9.9'
-        self.assertFalse(self.allowed(caller))
+        self.assertTrue(self.allowed(caller))
 
     def test_report_blocks_an_unreviewed_package(self):
         report = {

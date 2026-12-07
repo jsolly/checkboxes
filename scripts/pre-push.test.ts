@@ -46,7 +46,7 @@ it("pre-push scans outgoing commits for secrets without dependency scanners or p
 			'#!/bin/sh\nprintf \'selected-bash\\n\' >> "$SHELL_RUNS"\nexec "$SUPPORTED_BASH" "$@"\n',
 			{ mode: 0o755 },
 		);
-		for (const relative of ["gate/gate-lib.sh", ".git-hooks/pre-commit"]) {
+		for (const relative of ["gate/gate-lib.sh", ".git-hooks/pre-push"]) {
 			copyFileSync(
 				new URL(`../${relative}`, import.meta.url),
 				join(root, relative),
@@ -137,12 +137,20 @@ exit "\${SECRET_EXIT:-0}"
 		const tip = git("rev-parse", "HEAD");
 		const zero = "0".repeat(40);
 		const push = (input: string, extra: Record<string, string> = {}) =>
-			spawnSync(shell, [".git-hooks/pre-commit", "pre-push"], {
-				cwd: root,
-				env: { ...env, ...extra },
-				input,
-				encoding: "utf8",
-			});
+			spawnSync(
+				shell,
+				[
+					".git-hooks/pre-push",
+					"origin",
+					"https://example.invalid/fixture.git",
+				],
+				{
+					cwd: root,
+					env: { ...env, ...extra },
+					input,
+					encoding: "utf8",
+				},
+			);
 		const ref = (local: string, remote: string): string =>
 			`refs/heads/fix ${local} refs/heads/fix ${remote}\n`;
 		for (const remote of [base, zero]) {
