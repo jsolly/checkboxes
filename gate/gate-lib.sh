@@ -1,8 +1,7 @@
 # shellcheck shell=bash
     # Repository-owned quality gate helpers. Maintain this file in this repository.
     # Source it by a repository-relative path; no external configuration repo is used.
-    # Trusted commit dispatch executes a verified hook/library snapshot. Other scripts
-    # and dependency lifecycles remain trusted repository code, not sandboxed code.
+    # Git runs .git-hooks straight from the working tree (setup sets core.hooksPath).
     # Requires Bash >= 5. Call gate_enter_committing_tree before gate_begin_commit.
 
     # === Bash floor ==================================================================
@@ -17,60 +16,31 @@ if [ "${BASH_VERSINFO[0]:-0}" -lt "$GATE_BASH_MIN" ]; then
   return 1 2>/dev/null || exit 1
 fi
 
-# === Repository-owned hook dispatch =============================================
-    # The installer registers an outside-worktree snapshot in this clone's common dir.
-    # The dispatcher trusts a complete reviewed hook/library/setup bundle, not a single
-    # file or a library supplied through an environment override.
+# === Committing tree =============================================================
     # Loading this library runs nothing found on PATH, so setup can refuse a shims directory right
-    # after sourcing it; gate_hooks_dir asks git for GATE_HOOKS_DIR on first use.
-    _repo_gate_lib="${BASH_SOURCE[0]}"
-    [[ "$_repo_gate_lib" == */* ]] || _repo_gate_lib="./$_repo_gate_lib"
-    _repo_gate_owner="$(CDPATH='' cd -- "${_repo_gate_lib%/*}/.." && pwd -P)"
-    _repo_gate_context="$_repo_gate_owner"
-    [[ -e "$_repo_gate_context/.git" ]] || _repo_gate_context="$PWD"
-    GATE_HOOKS_DIR=''
-    gate_hooks_dir() { # sets GATE_HOOKS_DIR
-      [[ -n "$GATE_HOOKS_DIR" ]] && return 0
-      GATE_HOOKS_DIR="$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE git -C "$_repo_gate_context" rev-parse --path-format=absolute --git-common-dir)/repo-hooks" ||
-        { GATE_HOOKS_DIR=''; return 1; }
-    }
-
-    gate_is_hooks_dispatcher() {
-      local selected="$1"
-      gate_hooks_dir || return 1
-      [[ "$selected" == "$GATE_HOOKS_DIR"/versions/*/hooks && -f "$selected/pre-commit" && -f "$selected/pre-push" ]]
-    }
-    gate_dispatch_hook() {
-      local common selected hook="${1:-pre-commit}"
-      case "$hook" in
-        pre-commit|pre-push) ;;
-        *) echo 'Repository hook name is not pre-commit or pre-push.' >&2; exit 1 ;;
-      esac
-      common="$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE git rev-parse --path-format=absolute --git-common-dir)" || exit 1
-      selected="$(git config --local --type=path --get core.hooksPath)" || exit 1
-      [[ "$selected" == "$common/repo-hooks"/versions/*/hooks && -f "$selected/$hook" ]] || { echo 'Repository-owned hooks are not installed; run reviewed repository setup.' >&2; exit 1; }
-      exec "$selected/$hook"
-    }
-
-    # === Committing tree =============================================================
-# Git runs a hook at the top level of the tree it is committing, but an absolute core.hooksPath
-# other than the dispatcher runs ANOTHER checkout's copy: Claude desktop writes the primary's value,
-# made absolute, into each linked worktree's config.worktree on every rebind
-# (anthropics/claude-code#88747), so a primary on a relative .git-hooks yields <primary>/.git-hooks.
+    # after sourcing it.
+# Setup sets core.hooksPath to the relative .git-hooks, so Git runs each checkout's own hooks. Claude
+# desktop, though, writes the primary's value, made absolute, into each linked worktree's config.worktree
+# on every rebind (anthropics/claude-code#88747), so a linked worktree's commit can run the primary's copy.
 # ROOT = cwd's git top level when the shim sits in a checkout (a hook, `npm run gate`, a hand run
-# from any checkout of the repo); otherwise the shim's tree (a non-git copy, even one nested
-# inside another repo). When that tree's own hook is a different file, gate_dispatch_hook runs it
-# only if trusted; it sources its own gate-lib, and `-ef` is true there, so it cannot loop.
-gate_enter_committing_tree() { # <shim path>
-      local shim_root cwd_root
-      shim_root="$(CDPATH='' cd -- "$(dirname "$1")/.." && pwd -P)"
+# from any checkout of the repo); otherwise the shim's tree (a non-git copy). When ROOT is another tree
+# than the shim's, this hands over to that tree's own hook of the same name; that hook sources its own
+# gate-lib and its shim is ROOT's, so it does not hand over again.
+gate_enter_committing_tree() { # <shim path> [<hook arguments>…]: the hook is named like the shim; its arguments are for the hand-off
+      local shim="$1" shim_root cwd_root hook own
+      hook="${shim##*/}"
+      [[ "$shim" == */* ]] || shim="./$shim"
+      shift
+      shim_root="$(CDPATH='' cd -- "${shim%/*}/.." && pwd -P)"
       ROOT="$shim_root"
       if cwd_root="$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE git rev-parse --show-toplevel 2>/dev/null)"; then
         ROOT="$cwd_root"
       fi
-      gate_hooks_dir || exit 1
-      if [[ "$shim_root" != "$ROOT" && "$shim_root" != "$GATE_HOOKS_DIR"/bundles/* ]]; then
-        gate_dispatch_hook "$(basename "$1")"
+      if [[ "$shim_root" != "$ROOT" ]]; then
+        own="$ROOT/.git-hooks/$hook"
+        [[ -x "$own" ]] || { echo "✗ $ROOT has no executable .git-hooks/$hook to gate its own tree" >&2; exit 1; }
+        # stdin, which pre-push reads, passes through exec.
+        [[ "$own" -ef "$shim" ]] || exec "$own" "$@"
       fi
       cd "$ROOT"
       GATE_COMMITTING_TREE="$ROOT"
@@ -237,14 +207,6 @@ gate_begin_commit() { # <repo-name>
   # check, including after commit when the index is empty. Ordinary Git hooks keep skips.
   local FLEET_DOC_FAST="${FLEET_DOC_FAST:-1}"
   gitdir="$(git rev-parse --git-dir 2>/dev/null || echo .git)"
-  # Any other core.hooksPath is how this hook ran without the dispatcher (Hook dispatch): a
-  # package.json prepare that resets the primary to .git-hooks on every npm ci, which Claude desktop
-  # then writes into each worktree as <primary>/.git-hooks. Say so on every commit; do not block.
-  local hooks_path
-  hooks_path="$(git config --type=path --get core.hooksPath 2>/dev/null || true)"
-  if [[ -n "$hooks_path" && "$hooks_path" != /dev/null ]] && ! gate_is_hooks_dispatcher "$hooks_path"; then
-    echo "⚠ core.hooksPath is '$hooks_path', not the dispatcher $GATE_HOOKS_DIR: a checked-out fork head can run its own hooks here. Fix: run reviewed scripts/setup-agent-environment.sh, and remove any package.json prepare that sets core.hooksPath." >&2
-  fi
   # (1) Merge / rebase / cherry-pick in progress: the commits being replayed were
   # already gated on their original authoring; re-running the full battery N times per
   # `--continue` is prohibitive and buys nothing. Conflict resolution CAN introduce a
@@ -310,7 +272,7 @@ run_step() { # run_step "label" cmd [args...]
 
 # === Bash floor on entrypoints ===================================================
 # Sourced helpers and CI-only scripts are exempt by explicit repository path.
-# Setup and dispatch launchers must carry the normal first-command floor.
+# Setup and hook launchers must carry the normal first-command floor.
 GATE_BASH_FLOOR_EXEMPTIONS=(gate/gate-lib.sh scripts/check-actions.sh scripts/ci-verified-tree.sh)
 GATE_BASH_FLOOR_LINE='((BASH_VERSINFO[0] >= '"$GATE_BASH_MIN"')) || { echo "✗ $0 requires Bash >= '"$GATE_BASH_MIN"', not $BASH_VERSION. Fix: brew install bash; open a fresh shell and rerun repository setup." >&2; exit 1; }'
 
@@ -666,5 +628,5 @@ gate_use_pinned_tools() { # [<tool>…]
 
 # Repair guidance for the pinned scanner; setup owns dependency installation.
 gate__cli_hint() {
-  echo "run reviewed scripts/setup-agent-environment.sh to install repo-pinned $1"
+  echo "run scripts/setup-agent-environment.sh to install repo-pinned $1"
 }

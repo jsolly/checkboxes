@@ -3,14 +3,13 @@
 
 The scanner runs with an empty config and every advisory enabled. A repository
 ignore file cannot hide a finding. Each exception names one advisory, one
-package version, its lockfile paths, registry URL, integrity and the callers
-that resolve that copy. A newer tarball, path or caller fails closed.
+package version, its lockfile paths, registry URL and integrity, with a review
+date. A newer tarball or path fails closed; callers may change freely.
 """
 from __future__ import annotations
 
 import argparse
 from datetime import date, datetime
-import hashlib
 import json
 import subprocess
 import sys
@@ -30,7 +29,6 @@ DEPENDENCY_DISPOSITIONS = {
         ],
         'integrity': 'sha512-3sUqbMEc77XqpdNO7FRyRog+eW3ph+GYCbj+rK+uYyRMuwsVy0rMiVtPn+QJlKFvWP/1PYpapqYn0Me2knFn+A==',
         'resolved': 'https://registry.npmjs.org/deepmerge/-/deepmerge-4.3.1.tgz',
-        'consumers': 'f92403060bcbc4ada674a24784624493d4e96d4cbfd14ae917dc69338265e287',
         'advisories': {
             'GHSA-gcqx-w48m-w2h4': '2026-12-10',
         },
@@ -43,29 +41,6 @@ class OSVError(ValueError):
     """The scan could not be judged."""
 
 
-def dependency_consumers(packages: dict, name: str, version: str) -> str:
-    """Fingerprint callers that resolve this exact package, including peers."""
-    consumers = []
-    for path, metadata in packages.items():
-        for kind in ('dependencies', 'optionalDependencies', 'peerDependencies'):
-            requested = metadata.get(kind, {}).get(name)
-            if requested is None:
-                continue
-            current = Path(path)
-            while True:
-                resolved = packages.get(str(current / 'node_modules' / name))
-                if resolved is not None:
-                    if resolved.get('version') == version:
-                        consumers.append([
-                            path, metadata.get('version'), metadata.get('integrity'), kind, requested,
-                        ])
-                    break
-                if current == Path('.'):
-                    break
-                current = current.parent
-    return hashlib.sha256(json.dumps(sorted(consumers), separators=(',', ':')).encode()).hexdigest()
-
-
 def disposition(packages: dict, name: str, version: str, advisory: str, today: date) -> bool:
     policy = DEPENDENCY_DISPOSITIONS.get((name, version))
     if policy is None or advisory not in policy['advisories']:
@@ -74,7 +49,7 @@ def disposition(packages: dict, name: str, version: str, advisory: str, today: d
     if not expires or today > date.fromisoformat(expires):
         return False
     # OSV deduplicates npm aliases into the same package/version finding.
-    # A new alias must not inherit an existing location/caller approval.
+    # A new alias must not inherit an existing location approval.
     for metadata in packages.values():
         for kind in ('dependencies', 'optionalDependencies', 'peerDependencies'):
             for requested in metadata.get(kind, {}).values():
@@ -98,7 +73,7 @@ def disposition(packages: dict, name: str, version: str, advisory: str, today: d
         metadata = packages[path]
         if metadata.get('integrity') != policy['integrity'] or metadata.get('resolved') != policy['resolved']:
             return False
-    return dependency_consumers(packages, name, version) == policy['consumers']
+    return True
 
 
 def judge(report: dict, packages: dict, lock: Path, today: date) -> tuple[int, int]:

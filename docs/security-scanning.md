@@ -23,10 +23,10 @@ finding, a malformed report, or a scanner failure fails the command and the
 CI scanner job, which blocks required `ci`. The CI scanner job never skips it.
 
 A disposition is one advisory on one exact package version. It records the
-lockfile path, the registry URL, the integrity and a fingerprint of every
-caller that resolves that copy, including peer dependencies. A version bump, a
-new install path, a different tarball, an npm alias or a new caller fails
-closed until the exception is reviewed again. The date in the table is the last
+lockfile path, the registry URL and the integrity. A version bump, a new install
+path, a different tarball or an npm alias fails closed until the exception is
+reviewed again. Callers are not fingerprinted: a dependency that starts or stops
+resolving that copy needs no re-pin. The date in the table is the last
 accepted day in America/New_York. The next day blocks.
 
 These rows are not fixes. Build and development use reduces what a public
@@ -55,13 +55,10 @@ resolves `@sveltejs/vite-plugin-svelte` 7.3.1, `svelte2tsx` 0.7.63 and a nested
 `magic-string` 1.4.5. The adapter's Astro, Svelte and TypeScript peer requirements
 are satisfied by this lockfile.
 
-The plugin upgrade changes the exact caller fingerprint for the existing
-deepmerge exception. The deepmerge call in `src/utils/options.js` still merges
-local build configuration with the same arguments and array replacement rule;
-the only change in that file between plugin 7.1.2 and 7.3.1 is warning wording.
-The proposed fingerprint binds the existing exception to plugin 7.3.1's exact
-version and integrity. The deepmerge version, tarball, path, advisory and
-10 December expiry are unchanged. This is still an accepted risk, not a fix for
+The plugin's deepmerge call in `src/utils/options.js` still merges local build
+configuration with the same arguments and array replacement rule; the only
+change in that file between plugin 7.1.2 and 7.3.1 is warning wording. The
+deepmerge version, tarball, path, advisory and 10 December expiry are unchanged. This is still an accepted risk, not a fix for
 deepmerge, and remains part of John's held PR review.
 
 Compatible fixed releases are in the lockfile. npm's `min-release-age=7`

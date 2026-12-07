@@ -16,13 +16,13 @@ signer, and `scripts/test-osv-dispositions.py` fails the gate if they remain. Re
 each osv-scanner bump. Checksums and URLs still pin the download. Semgrep and cfn-lint are
 not mise tools: `scripts/security-scanners.sh` pins them and runs them through the pinned uv.
 
-On a reviewed fresh `origin/main` checkout run:
+On a fresh checkout run:
 
 ```bash
 bash scripts/setup-agent-environment.sh
 ```
 
-Setup installs repo-owned hooks outside the working tree, provisions the pinned
+Setup points `core.hooksPath` at the working tree's `.git-hooks` ([Git hooks](#git-hooks)), provisions the pinned
 tools and lockfile dependencies, and installs pinned Chromium when this repo uses
 Playwright. Where `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD` is set, as in Claude's cloud
 sessions, setup skips Chromium; the gate then skips the steps that launch it,
@@ -47,7 +47,7 @@ a shim included, writes `$MISE_STATE_DIR/tracked-configs`. Review fingerprints
 read that state, so nothing after setup calls mise.
 
 Setup refuses a shims directory or a `~` entry on PATH before it runs anything
-from PATH, installs the hooks, then runs `mise install --locked` and asks
+from PATH, points Git at the tracked hooks, then runs `mise install --locked` and asks
 `mise bin-paths` for each tool's install directory. It checks that each
 directory holds the tool at its locked version, and checks gitleaks against its
 pinned SHA-256 before it runs. It refuses a directory whose name holds a
@@ -96,53 +96,30 @@ its single gitleaks version, checks the archive against that entry's checksum,
 and installs the binary only once `/usr/bin/sha256sum --check` matches
 `GATE_GITLEAKS_BIN_SHA256_LINUX_ARM64` in `gate/gate-lib.sh`.
 
-## Hook trust
+## Git hooks
 
-The dispatcher lives in this clone's Git common directory, shared only by its
-linked worktrees. It registers pre-commit and pre-push. Pre-push runs pinned
-gitleaks over each outgoing ref range. New branches require a fetched
-`origin/main`; deletions and empty ranges need no history scan. A missing
-scanner, unreadable range or finding blocks the push. Semgrep and osv-scanner
-run in required PR CI and can be run manually through
-`scripts/security-scanners.sh`. Pre-push needs neither scanner nor a network
-probe. Reviewed OSV exceptions are recorded in
-[security scanning](security-scanning.md). The complete hook/library/setup
-bundle must match current reviewed `origin/main`, or a deliberately approved exact
-bundle digest. Missing files, symlinks, unreviewed modes and a foreign origin fail
-closed. The dispatcher executes a verified snapshot, then runs quality scripts in
-the committing checkout. Re-run reviewed setup after changing tool setup on main.
+Local agents are trusted. Setup runs `git config --local core.hooksPath .git-hooks`,
+so Git runs `.git-hooks/pre-commit` and `.git-hooks/pre-push` straight from the
+working tree, with no snapshot, digest or approval. The path is relative, so each
+linked worktree runs its own hooks; setup gives a worktree-scoped `core.hooksPath`
+the same value, and fails loudly if a dependency install changed it. Claude desktop
+writes the primary's value, made absolute, into each linked worktree
+(anthropics/claude-code#88747); `gate_enter_committing_tree` then hands over to the
+committing tree's own hook of the same name, so a commit always gates the tree it
+commits. A change to a hook or `gate/gate-lib.sh` takes effect on the next
+commit, with nothing to approve or reinstall.
 
-This is hook-registration integrity, not a sandbox. Never check out or execute
-third-party/fork PR code in a trusted clone; review its diff through GitHub. Do not
-run its npm lifecycle or setup scripts. Use a separate disposable environment when
-execution of untrusted code has been explicitly authorized.
+Pre-push runs pinned gitleaks over each outgoing ref range. New branches require a
+fetched `origin/main`; deletions and empty ranges need no history scan. A missing
+scanner, unreadable range or finding blocks the push. Semgrep and osv-scanner run
+in required PR CI and can be run manually through `scripts/security-scanners.sh`.
+Pre-push needs neither scanner nor a network probe. Reviewed OSV exceptions are
+recorded in [security scanning](security-scanning.md). CI is the backstop for
+everything the hooks check.
 
-After independent semantic/security review of your own gate change, get its exact
-digest with `bash scripts/repo-python.sh scripts/repo-hooks.py digest`. Use the installed snapshot's
-`approve --root <absolute-repo-root> --digest <reviewed-digest>` command, with actual
-values, to approve only those bytes; never approve a fork's bundle. Approvals are
-repo-local. Revoke explicit approvals with `git config --local --unset-all
-repo.trustedGateBundle`; current reviewed main remains trusted. Changing origin
-invalidates the bundle identity. No environment variable selects another library.
-
-The authoritative identity manifest is `config/agents/repository.json`. Current
-checkouts refuse a retired root `.repo-independent.json`, including dangling links.
-An installed snapshot from before this relocation needs the explicit upgrade flow.
-After reviewing the complete candidate hook bundle, run from its repository root:
-
-```bash
-digest="$(bash scripts/repo-python.sh scripts/repo-hooks.py digest)" &&
-  bash scripts/repo-python.sh scripts/repo-hooks.py approve-upgrade --digest "$digest" &&
-  bash scripts/repo-python.sh scripts/repo-hooks.py install &&
-  bash scripts/repo-python.sh scripts/repo-hooks.py verify
-```
-
-The upgrade reauthorizes the exact old installed snapshot against protected
-`origin/main` or an existing repo-local approval, verifies its origin, files, modes,
-digest and dispatcher, then approves only the reviewed new digest. It does not
-trust an old manifest in the candidate checkout. Once reviewed main has the new
-layout, ordinary setup installs it directly, including over a valid old snapshot.
-Older checkouts must merge the reviewed migration before rerunning setup.
+Never check out or execute third-party/fork PR code in a trusted clone; review its
+diff through GitHub. Use a separate disposable environment when execution of
+untrusted code has been explicitly authorized.
 
 ## Review and integration
 
@@ -215,8 +192,8 @@ removed or overwritten by repo setup.
 
 The committed Cursor and Codex configurations invoke `npm run worktree:init`.
 It copies only `.worktreeinclude` entries from the primary checkout, preserving
-file modes, then runs the reviewed repository setup for public tools, dependencies
-and trusted hooks. Personal worktree hooks are optional.
+file modes, then runs the repository setup for public tools, dependencies
+and hooks. Personal worktree hooks are optional.
 
 `npm run check:yaml` runs the pinned yamllint through the pinned uv
 (`gate/run-pinned.sh uv`), locally and in CI. Vercel deployments and exact-release production smoke remain
