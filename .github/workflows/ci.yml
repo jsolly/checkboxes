@@ -57,8 +57,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           # The version, release URL and archive checksum are mise.lock's gitleaks entry for this job's
-          # runner (linux-arm64), and the binary hash is gate/gate-lib.sh's, each read with awk, so every
-          # pin lives in one place and no repository code runs first.
+          # runner (linux-arm64), read with awk, so the pin lives in one place and no repository code
+          # runs first.
           locked="$(awk -v entry='[tools.gitleaks."platforms.linux-arm64"]' '
             $0 == "[[tools.gitleaks]]" { tool = 1; tools++; next }
             $0 == entry { inside = 1; seen++; next }
@@ -77,18 +77,10 @@ jobs:
             echo "✗ mise.lock needs exactly one gitleaks entry and one linux-arm64 build of it, whose url is that version's official release archive and whose checksum is sha256. Fix: restore that entry in mise.lock" >&2
             exit 1
           fi
-          binary="$(awk -F= '$1 == "GATE_GITLEAKS_BIN_SHA256_LINUX_ARM64" { sum = $2; n++ } END { if (n == 1) print sum }' gate/gate-lib.sh)"
-          if [[ ! "$binary" =~ ^[0-9a-f]{64}$ ]]; then
-            echo "✗ gate/gate-lib.sh needs exactly one GATE_GITLEAKS_BIN_SHA256_LINUX_ARM64 sha256. Fix: restore it" >&2
-            exit 1
-          fi
           tmp=$(mktemp -d)
           curl --fail --location --silent --show-error "$url" --output "$tmp/gitleaks.tar.gz"
           echo "$checksum  $tmp/gitleaks.tar.gz" | /usr/bin/sha256sum --check
           tar -xzf "$tmp/gitleaks.tar.gz" -C "$tmp"
-          # The archive checksum comes from mise.lock; the binary must also be the release the local gate
-          # accepts, so a relock alone cannot change the scanner CI runs.
-          echo "$binary  $tmp/gitleaks" | /usr/bin/sha256sum --check
           sudo install -m 755 "$tmp/gitleaks" /usr/local/bin/gitleaks
           if [[ "$GITHUB_REF" != refs/heads/main ]]; then
             range="refs/remotes/origin/main..HEAD" # a PR, or a dispatch elsewhere: all it adds to main
@@ -163,7 +155,6 @@ jobs:
         if: steps.verified-tree.outputs.run_full != 'false'
         with:
           version: 2026.9.12
-          # Tools run from their install directories (export_path), never a shim.
           add_shims_to_path: false
           # A restored tool cache is unverified, so every run installs from the locked releases.
           cache: false
@@ -175,9 +166,6 @@ jobs:
       - name: Clear mise's GitHub token
         if: steps.verified-tree.outputs.run_full != 'false'
         run: echo "MISE_GITHUB_TOKEN=" >> "$GITHUB_ENV"
-      - name: Pinned tools resolve to their install directories
-        if: steps.verified-tree.outputs.run_full != 'false'
-        run: bash scripts/check-mise-installs.sh node uv gitleaks zizmor
       - run: npm ci
         if: steps.verified-tree.outputs.run_full != 'false'
       # TEMPORARY: --with-deps removed. On 2026-11-11 apt on the arm runner could not reach
@@ -209,40 +197,6 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  gitleaks:
-    permissions:
-      contents: read
-    if: >-
-      github.event_name == 'pull_request' &&
-      (github.event.action != 'labeled' || github.event.label.name == 'ow-ci')
-    name: gitleaks
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 15
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
-        with:
-          version: 2026.9.12
-          # Tools run from their install directories (export_path), never a shim.
-          add_shims_to_path: false
-          # A restored tool cache is unverified, so every run installs from the locked releases.
-          cache: false
-          install_args: gitleaks
-      # mise-action exports MISE_GITHUB_TOKEN to every later step; the next step clears it before any
-      # later step runs repository scripts. mise-action itself evaluates the checked-out .mise.toml while
-      # the job token is set (on a fork PR, the fork's file), so never give a job that runs it a write
-      # scope or id-token: write.
-      - name: Clear mise's GitHub token
-        run: echo "MISE_GITHUB_TOKEN=" >> "$GITHUB_ENV"
-      - name: Pinned tools resolve to their install directories
-        run: bash scripts/check-mise-installs.sh gitleaks
-      - name: Scan commits added to the base branch
-        run: bash scripts/security-scanners.sh gitleaks-range
-
   semgrep:
     permissions:
       contents: read
@@ -261,7 +215,6 @@ jobs:
       - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
         with:
           version: 2026.9.12
-          # Tools run from their install directories (export_path), never a shim.
           add_shims_to_path: false
           # A restored tool cache is unverified, so every run installs from the locked releases.
           cache: false
@@ -272,8 +225,6 @@ jobs:
       # scope or id-token: write.
       - name: Clear mise's GitHub token
         run: echo "MISE_GITHUB_TOKEN=" >> "$GITHUB_ENV"
-      - name: Pinned tools resolve to their install directories
-        run: bash scripts/check-mise-installs.sh uv
       - name: Semgrep p/default
         run: bash scripts/security-scanners.sh semgrep
 
@@ -294,7 +245,6 @@ jobs:
       - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
         with:
           version: 2026.9.12
-          # Tools run from their install directories (export_path), never a shim.
           add_shims_to_path: false
           # A restored tool cache is unverified, so every run installs from the locked releases.
           cache: false
@@ -305,8 +255,6 @@ jobs:
       # scope or id-token: write.
       - name: Clear mise's GitHub token
         run: echo "MISE_GITHUB_TOKEN=" >> "$GITHUB_ENV"
-      - name: Pinned tools resolve to their install directories
-        run: bash scripts/check-mise-installs.sh osv-scanner
       - name: Scan package-lock.json
         run: bash scripts/security-scanners.sh osv
 
@@ -327,7 +275,6 @@ jobs:
       - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
         with:
           version: 2026.9.12
-          # Tools run from their install directories (export_path), never a shim.
           add_shims_to_path: false
           # A restored tool cache is unverified, so every run installs from the locked releases.
           cache: false
@@ -338,8 +285,6 @@ jobs:
       # scope or id-token: write.
       - name: Clear mise's GitHub token
         run: echo "MISE_GITHUB_TOKEN=" >> "$GITHUB_ENV"
-      - name: Pinned tools resolve to their install directories
-        run: bash scripts/check-mise-installs.sh zizmor
       - name: Offline GitHub Actions audit
         run: bash scripts/security-scanners.sh zizmor
 
@@ -361,7 +306,6 @@ jobs:
       - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
         with:
           version: 2026.9.12
-          # Tools run from their install directories (export_path), never a shim.
           add_shims_to_path: false
           # A restored tool cache is unverified, so every run installs from the locked releases.
           cache: false
@@ -372,8 +316,6 @@ jobs:
       # scope or id-token: write.
       - name: Clear mise's GitHub token
         run: echo "MISE_GITHUB_TOKEN=" >> "$GITHUB_ENV"
-      - name: Pinned tools resolve to their install directories
-        run: bash scripts/check-mise-installs.sh uv
       - name: Lint the static media template
         run: bash scripts/security-scanners.sh cfn-lint
 
@@ -383,7 +325,7 @@ jobs:
     permissions:
       contents: read
     name: security
-    needs: [gitleaks, semgrep, osv-scanner, zizmor, cfn-lint]
+    needs: [semgrep, osv-scanner, zizmor, cfn-lint]
     if: >-
       always() && github.event_name == 'pull_request' &&
       (github.event.action != 'labeled' || github.event.label.name == 'ow-ci')
@@ -392,7 +334,6 @@ jobs:
     steps:
       - name: Require every scanner to succeed
         env:
-          GITLEAKS: ${{ needs.gitleaks.result }}
           SEMGREP: ${{ needs.semgrep.result }}
           OSV_SCANNER: ${{ needs['osv-scanner'].result }}
           ZIZMOR: ${{ needs.zizmor.result }}
@@ -401,7 +342,6 @@ jobs:
           set -euo pipefail
           failed=0
           for pair in \
-            "gitleaks:${GITLEAKS}" \
             "semgrep:${SEMGREP}" \
             "osv-scanner:${OSV_SCANNER}" \
             "zizmor:${ZIZMOR}" \

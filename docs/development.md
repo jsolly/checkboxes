@@ -28,8 +28,9 @@ Playwright. Where `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD` is set, as in Claude's clou
 sessions, setup skips Chromium; the gate then skips the steps that launch it,
 with a warning, and CI runs them. Anywhere else, CI included, a Chromium that
 cannot launch fails the gate. Setup ends by printing one `export PATH=…` line
-that puts the [pinned tools](#pinned-tools) first. Run it in each new shell;
-setup also appends it to `$CLAUDE_ENV_FILE` when that is set. Then run the full gate:
+that puts mise's shims, and so the [pinned tools](#pinned-tools), on PATH. Run it
+in each new shell, or activate mise in your shell profile; setup also appends it
+to `$CLAUDE_ENV_FILE` when that is set. Then run the full gate:
 
 ```bash
 npm run gate
@@ -42,59 +43,23 @@ that the gate ran. No setup command deploys the application or infrastructure.
 ## Pinned tools
 
 `.mise.toml` and `mise.lock` pin Node, uv, gitleaks, zizmor, osv-scanner and jq.
-mise runs only during repository setup. Every mise command that loads a config,
-a shim included, writes `$MISE_STATE_DIR/tracked-configs`. Review fingerprints
-read that state, so nothing after setup calls mise.
+Setup runs `mise install --locked`; hooks, the gate and scripts then run each
+tool the usual way, through mise's shims (or an activated mise) locally, and
+the shims pick its `mise.lock` version. Keep the shims ahead of any other copy
+of a tool on PATH. A tool missing from PATH stops the gate with the setup fix.
 
-Setup refuses a shims directory or a `~` entry on PATH before it runs anything
-from PATH, points Git at the tracked hooks, then runs `mise install --locked` and asks
-`mise bin-paths` for each tool's install directory. It checks that each
-directory holds the tool at its locked version, and checks gitleaks against its
-pinned SHA-256 before it runs. It refuses a directory whose name holds a
-control character (a carriage return included), `:`, `"`, `$`, a backtick or
-`\`. It writes the directories, one per line, to
-`<git common dir>/pinned-tools/<digest>`. The digest is the SHA-256 of
-`.mise.toml` followed by `mise.lock`. Every worktree of the clone shares the
-record, and a pin change needs setup again.
+CI installs the same pins with `jdx/mise-action` and `cache: false`, because a
+restored tool cache is unverified; the action puts each tool's install directory
+on PATH. The step right after each install clears the `MISE_GITHUB_TOKEN` the
+action exported, before any later step runs repository scripts. mise-action
+itself evaluates the checked-out `.mise.toml` while the job token is set (on a
+fork PR, the fork's file), so never give a job that runs it a write scope or
+`id-token: write`. Production smoke installs Node the same way.
 
-The pre-commit gate, the pre-push gitleaks scan, the Cursor secrets gate and
-`scripts/security-scanners.sh` call `gate_use_pinned_tools` in
-`gate/gate-lib.sh`. npm scripts such as `check:yaml` run
-`bash gate/run-pinned.sh <tool>… -- <command>`. Both put the recorded
-directories first on PATH and stop, naming the fix, when:
-
-1. PATH holds a shims directory. Remove it from PATH. A shims directory is a
-   `…/mise/shims` path, with any repeated or trailing slashes, or one reached
-   through a link, `.` or `..`, or mise's own shims directory
-   (`$MISE_DATA_DIR/shims`, else under `$XDG_DATA_HOME` or `~/.local/share`)
-   under any name. An entry that starts with `~` is refused too: only Bash
-   expands it, so it cannot be checked. Write it as an absolute path.
-2. No record matches the current pins. Run setup.
-3. The record names a shims directory, or a tool resolves outside the recorded
-   directories. Run setup.
-4. A tool reports a version other than the one `mise.lock` pins. Run setup.
-5. gitleaks's bytes are not the pinned release binary. The hash is taken with
-   `sha256sum` or `shasum` and the platform read with `uname`, each from
-   `/usr/bin`, `/bin`, `/usr/sbin` or `/sbin` only, never from PATH. Run setup.
-
-CI installs the same pins with `jdx/mise-action`, `add_shims_to_path: false` and
-`cache: false`, because a restored tool cache is unverified; the action puts each
-tool's install directory on PATH. The step right after each
-install clears the `MISE_GITHUB_TOKEN` the action exported, before any later step
-runs repository scripts. mise-action itself evaluates the checked-out
-`.mise.toml` while the job token is set (on a fork PR, the fork's file), so
-never give a job that runs it a write scope or `id-token: write`. The next step runs `scripts/check-mise-installs.sh` with the same tools. It fails the
-job unless each tool resolves under mise's installs directory at its `mise.lock`
-version, then records those directories as setup does, so CI's gate and scanner
-jobs run them through `gate_use_pinned_tools` too. Setup and that script write
-the record through one function, `gate_write_pinned_tools_record`. Production
-smoke installs Node the same way.
-
-CI's range secrets scan runs in the `ci` job before its mise-action step. It
-downloads gitleaks only from the exact release URL that `mise.lock` records for
-its single gitleaks version, checks the archive against that entry's checksum,
-and installs the binary only once `/usr/bin/sha256sum --check` matches
-`GATE_GITLEAKS_BIN_SHA256_LINUX_ARM64` in `gate/gate-lib.sh`.
+CI's range secrets scan runs in the `ci` job before its mise-action step, on
+pull requests (the range they add to main) and on pushes to main. It downloads
+gitleaks only from the exact release URL that `mise.lock` records for its
+single gitleaks version and checks the archive against that entry's checksum.
 
 ## Git hooks
 
@@ -108,6 +73,13 @@ writes the primary's value, made absolute, into each linked worktree
 committing tree's own hook of the same name, so a commit always gates the tree it
 commits. A change to a hook or `gate/gate-lib.sh` takes effect on the next
 commit, with nothing to approve or reinstall.
+
+Pre-commit runs only the fast checks: the staged gitleaks scan, markdown lint of
+staged Markdown, the Bash floor, Biome, yamllint, actionlint and zizmor. `npm run
+gate` (`gate/run.sh`) runs those over the working tree, linting every Markdown
+file, then the slow steps: cfn-lint, the smoke scenario contract, the tests, the
+browser tests, `astro check`, knip, the build and the setup tests. Run it before push;
+CI's `ci` job runs it too.
 
 Pre-push runs pinned gitleaks over each outgoing ref range. New branches require a
 fetched `origin/main`; deletions and empty ranges need no history scan. A missing
@@ -195,8 +167,8 @@ It copies only `.worktreeinclude` entries from the primary checkout, preserving
 file modes, then runs the repository setup for public tools, dependencies
 and hooks. Personal worktree hooks are optional.
 
-`npm run check:yaml` runs the pinned yamllint through the pinned uv
-(`gate/run-pinned.sh uv`), locally and in CI. Vercel deployments and exact-release production smoke remain
+`npm run check:yaml` runs the pinned yamllint through the pinned uv's `uvx`,
+locally and in CI. Vercel deployments and exact-release production smoke remain
 owned by this repo's existing workflows.
 
 ## Website updates

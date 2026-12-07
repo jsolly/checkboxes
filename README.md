@@ -25,9 +25,10 @@ bash scripts/setup-agent-environment.sh  # pinned tools, hooks, npm ci
 npm run dev
 ```
 
-Setup prints one `export PATH=…` line that puts the pinned Node, uv and
-scanners first on PATH. Run it in each new shell before `npm run dev` or the
-gate. See [development and release](docs/development.md#pinned-tools).
+Setup prints one `export PATH=…` line that puts mise's shims, and so the pinned
+Node, uv and scanners, on PATH. Run it in each new shell (or activate mise in
+your shell profile) before `npm run dev` or the gate. See
+[development and release](docs/development.md#pinned-tools).
 
 ## Generate performance metrics
 

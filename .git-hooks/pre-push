@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 ((BASH_VERSINFO[0] >= 5)) || { echo "✗ $0 requires Bash >= 5, not $BASH_VERSION. Fix: brew install bash; open a fresh shell and rerun repository setup." >&2; exit 1; }
-# Pre-push for checkboxes: a ranged gitleaks scan of the outgoing commits. The commit hook keeps the
-# full quality gate; Semgrep and osv-scanner run in required PR CI.
+# Pre-push for checkboxes: a ranged gitleaks scan of the outgoing commits. The commit hook runs the
+# fast checks and `npm run gate` the full gate; Semgrep and osv-scanner run in required PR CI.
 set -euo pipefail
 
 # shellcheck source=/dev/null
@@ -16,10 +16,7 @@ if [[ -t 0 ]]; then
   echo "✗ pre-push hook expects git's ref list on stdin" >&2
   exit 1
 fi
-# The pinned gitleaks comes from setup's pinned-tools record, never from the version manager or
-# its shims.
-gate_use_pinned_tools gitleaks
-gl="$(gate_gitleaks_bin)"
+gate_require_tools gitleaks
 while IFS=' ' read -r _local_ref local_sha _remote_ref remote_sha; do
   [[ -n "${local_sha:-}" ]] || continue
   for sha in "$local_sha" "$remote_sha"; do
@@ -44,7 +41,7 @@ while IFS=' ' read -r _local_ref local_sha _remote_ref remote_sha; do
     exit 1
   fi
   echo "• gitleaks ($range)"
-  "$gl" git --no-banner --no-color --redact --verbose \
+  gitleaks git --no-banner --no-color --redact --verbose \
     --log-opts="--root --text --diff-merges=remerge --no-color --no-textconv ${range}"
 done
 echo "✓ pre-push secrets scan passed"

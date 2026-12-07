@@ -54,7 +54,6 @@ jobs:
       - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
         with:
           version: 2026.9.12
-          # Tools run from their install directories (export_path), never a shim.
           add_shims_to_path: false
           # A restored tool cache is unverified, so every run installs from the locked releases.
           cache: false
@@ -65,8 +64,6 @@ jobs:
       # scope or id-token: write.
       - name: Clear mise's GitHub token
         run: echo "MISE_GITHUB_TOKEN=" >> "$GITHUB_ENV"
-      - name: Pinned tools resolve to their install directories
-        run: bash scripts/check-mise-installs.sh node
       - run: npm ci
       # TEMPORARY: --with-deps removed. On 2026-11-11 apt on the arm runner could not reach
       # ports.ubuntu.com. Restore `--with-deps` when the mirror resolves again:

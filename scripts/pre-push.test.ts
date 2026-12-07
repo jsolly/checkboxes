@@ -10,7 +10,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { test as it } from "vitest";
 
 it("pre-push scans outgoing commits for secrets without dependency scanners or probes", () => {
@@ -52,40 +52,15 @@ it("pre-push scans outgoing commits for secrets without dependency scanners or p
 				join(root, relative),
 			);
 		}
-		const pin = readFileSync(join(root, "gate/gate-lib.sh"), "utf8").match(
-			/^GATE_GITLEAKS_VERSION="?([^"\n]+)"?$/mu,
-		)?.[1];
-		assert.ok(pin);
-		// The pins and the setup record that put the fixture's bin first on PATH
-		// (gate_use_pinned_tools).
-		const miseToml = `[tools]\ngitleaks = "${pin}"\n`;
-		const miseLock = `[[tools.gitleaks]]\nversion = "${pin}"\nbackend = "aqua:gitleaks/gitleaks"\n`;
-		writeFileSync(join(root, ".mise.toml"), miseToml);
-		writeFileSync(join(root, "mise.lock"), miseLock);
-		// The fixture library pins the bytes of whichever scanner the test put in bin.
-		const pinScanner = () => {
-			const digest = createHash("sha256")
-				.update(readFileSync(join(bin, "gitleaks")))
-				.digest("hex");
-			const lib = join(root, "gate/gate-lib.sh");
-			writeFileSync(
-				lib,
-				readFileSync(lib, "utf8").replace(
-					/^(GATE_GITLEAKS_BIN_SHA256_[A-Z0-9_]+)=[0-9a-f]{64}$/gmu,
-					`$1=${digest}`,
-				),
-			);
-		};
 		writeFileSync(
 			join(bin, "gitleaks"),
 			`#!/bin/sh
-if [ "$1" = version ] || [ "$1" = --version ]; then echo '${pin}'; exit 0; fi
 printf '%s\\n' "$*" >> "$RUNS"
 exit "\${SECRET_EXIT:-0}"
 `,
 			{ mode: 0o755 },
 		);
-		for (const tool of ["curl", "semgrep", "osv-scanner", "mise"]) {
+		for (const tool of ["curl", "semgrep", "osv-scanner"]) {
 			writeFileSync(
 				join(bin, tool),
 				"#!/bin/sh\necho unexpected-tool >&2\nexit 99\n",
@@ -117,16 +92,6 @@ exit "\${SECRET_EXIT:-0}"
 			return result.stdout.trim();
 		};
 		git("init", "-q");
-		pinScanner();
-		const record = join(
-			root,
-			".git/pinned-tools",
-			createHash("sha256")
-				.update(miseToml + miseLock)
-				.digest("hex"),
-		);
-		mkdirSync(dirname(record), { recursive: true });
-		writeFileSync(record, `${bin}\n`);
 		git("add", ".");
 		git("commit", "-qm", "base");
 		const base = git("rev-parse", "HEAD");
@@ -205,14 +170,19 @@ exit "\${SECRET_EXIT:-0}"
 		assert.equal(malformedResult.status, 1, malformedResult.stderr);
 		assert.match(malformedResult.stderr, /not a commit id/u);
 		assert.throws(() => readFileSync(runs));
-		// Exercise root history with log.showRoot=false using the actual pinned scanner.
-		const scanner = spawnSync("bash", ["-c", "command -v gitleaks"], {
-			encoding: "utf8",
-		});
+		// Exercise root history with log.showRoot=false using the actual pinned scanner: the binary
+		// mise resolves for this repository (a shim is mise itself, which the fixture cannot run).
+		const scanner = spawnSync(
+			"bash",
+			[
+				"-c",
+				"if command -v mise >/dev/null; then mise which gitleaks; else command -v gitleaks; fi",
+			],
+			{ cwd: new URL("..", import.meta.url), encoding: "utf8" },
+		);
 		assert.equal(scanner.status, 0, scanner.stderr);
 		assert.ok(isAbsolute(scanner.stdout.trim()));
 		copyFileSync(scanner.stdout.trim(), join(bin, "gitleaks"));
-		pinScanner();
 		const token = [
 			"ghp",
 			createHash("sha256")
