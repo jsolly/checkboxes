@@ -2,6 +2,7 @@
 
 ## 2026-12-10
 
+- Override `css-what` to 8.1.0. css-select 6 and svgo 4.1.0 still request `^7.0.0`, and 7.0.0 is the vulnerable release. 8.1.0 was published on 2 December 2026, so it meets the seven-day minimum, and it fixes GHSA-2xp8-p559-r942, GHSA-4x64-245j-54h4 and GHSA-9j36-46c5-8qff. The OSV lockfile scan, now part of `npm run gate` and already required in PR CI, blocks those three advisories.
 - Apply the security-scanner stage plan (John, 2026-12-10). A commit still runs the offline staged gitleaks scan inside `gate_begin_commit` (`gitleaks git --pre-commit --staged` on the pinned 8.24.2). Pre-push stays the outgoing range scan and does not run Semgrep or OSV-Scanner. `npm run gate` now also runs Semgrep `p/default`, the OSV-Scanner lockfile scan, `gate_secrets_scan_unpushed` (gitleaks over `refs/remotes/origin/main..HEAD`, the same log options as CI's pull-request range) and Checkov on `config/aws/static-assets/template.json` (this repository has CloudFormation and no Terraform). CI's security jobs already ran Semgrep and OSV-Scanner. Trivy stays excluded. No template changes.
 
 ## 2026-12-07
