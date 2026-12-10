@@ -371,6 +371,7 @@ it("places the scanners on the approved stages", () => {
 	assert.ok(lib.includes('range="refs/remotes/origin/main..HEAD"'));
 	assert.match(ci, /bash scripts\/security-scanners\.sh semgrep/u);
 	assert.match(ci, /bash scripts\/security-scanners\.sh osv/u);
+	assert.match(ci, /install_args: node uv gitleaks zizmor osv-scanner/u);
 	const gateText = [
 		ci,
 		precommit,
