@@ -1,14 +1,18 @@
 # Repository security checks
 
-CI and standalone use run the same OSV check:
+CI and the full local gate run the same OSV check:
 `scripts/security-scanners.sh osv`. It runs the osv-scanner that `mise.lock`
-pins and judges `package-lock.json`. Pre-push runs ranged gitleaks only;
-Semgrep and OSV are required in PR CI. Staged gitleaks and zizmor run in the
-commit hook, cfn-lint in the full gate (`npm run gate`). The `ci` job's range
-gitleaks scan covers what a pull request adds and each push to main. CI runs
-these scanners on pull requests. The required `ci` job waits for their
-`security` aggregate and fails before checkout or dependency installation unless
-every scanner succeeded. Failed, cancelled and skipped scans cannot satisfy `ci`.
+pins and judges `package-lock.json`. A commit runs offline staged gitleaks from
+`gate_begin_commit`. Pre-push runs ranged gitleaks only and does not run Semgrep
+or OSV-Scanner. `npm run gate` also runs Semgrep `p/default`, that OSV lockfile
+scan, a gitleaks range over `refs/remotes/origin/main..HEAD`, cfn-lint and
+Checkov on the CloudFormation template. Semgrep and OSV-Scanner fail closed when
+semgrep.dev or api.osv.dev cannot be reached, so they stay off the commit and
+push hooks. The `ci` job's range gitleaks scan covers what a pull request adds
+and each push to main. CI's security jobs run Semgrep and OSV-Scanner on pull
+requests. Trivy stays excluded. The required `ci` job waits for their `security`
+aggregate and fails before checkout or dependency installation unless every
+scanner succeeded. Failed, cancelled and skipped scans cannot satisfy `ci`.
 Pushes to main and manual CI runs keep their existing gate without repeating the
 pull request scans. This page records the dependency exceptions that check is
 allowed to accept.
@@ -77,6 +81,7 @@ the parent when only that parent needs them.
 | markdown-it | 14.3.0 | 15.0.3 | Declared by markdownlint-cli2 0.24.0. |
 | re2js | 2.8.6 | 2.8.8 | markdownlint 0.42.0 pins 2.8.6. Override `>=2.8.7 <2.9`. |
 | brace-expansion | 5.0.9 | 5.0.12 | Override floor `>=5.0.12`, inside minimatch's requested range. |
+| css-what | 7.0.0 | 8.1.0 | Override `8.1.0`. css-select 6 and svgo 4.1.0 request `^7.0.0`. 8.1.0, published 2 December 2026, fixes GHSA-2xp8-p559-r942, GHSA-4x64-245j-54h4 and GHSA-9j36-46c5-8qff and meets the seven-day minimum. `parse`, `isTraversal`, `SelectorType` and `AttributeAction` are unchanged. |
 | devalue | 5.8.1 | 5.9.4 and Astro's 6.0.3 | Scope the `>=5.9.4 <6` floor to Svelte; preserve Astro's required major. |
 | fast-uri | 4.1.4 | 3.1.9 | Override `^3.1.9`. Ajv requests `^3.0.1`; the old floor had floated to a vulnerable 4.x. |
 | glob | 13.0.6 | 14.0.6 | Override `>=14.0.2`. `@vercel/nft` still requests `^13`. 14.0.6 fixes two advisories published after 14.0.4. |

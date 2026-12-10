@@ -1,0 +1,28 @@
+# Checkov for config/aws/static-assets/template.json.
+# YAML syntax stays with yamllint (`npm run check:yaml`). Secrets stay with gitleaks.
+# scripts/security-scanners.sh requires the template and this file before invoking
+# uvx (checkov 3.3.x exits 0 on a missing -f path).
+framework:
+  - cloudformation
+soft-fail: false
+compact: true
+download-external-modules: false
+skip-framework:
+  - yaml
+  - secrets
+
+# Per-check skips for the prepared, unapplied static-media stack. No CKV_* wildcards.
+# docs/aws-static-assets.md: encrypted, versioned, public-access blocked, no custom
+# certificate, and no extra buckets. John owns apply. These skips do not change the template.
+skip-check:
+  # Access logging needs a second bucket. SSE-S3, versioning and the public-access
+  # block are the controls on this bucket.
+  - CKV_AWS_18
+  # The distribution allows only HTTPS GET and HEAD of immutable images. A WebACL
+  # is a separate resource this prepared stack does not include.
+  - CKV_AWS_68
+  # CloudFront's default certificate is the viewer cert. MinimumProtocolVersion
+  # applies only when a custom certificate is set, and this stack has none.
+  - CKV_AWS_174
+  # Distribution access logs need a logging bucket, same constraint as CKV_AWS_18.
+  - CKV_AWS_86

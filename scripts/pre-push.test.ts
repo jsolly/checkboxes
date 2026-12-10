@@ -214,3 +214,172 @@ exit "\${SECRET_EXIT:-0}"
 		rmSync(scratch, { recursive: true, force: true });
 	}
 });
+
+function repoFile(path: string): string {
+	return readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+}
+
+function gitleaksBinary(): string {
+	const scanner = spawnSync(
+		"bash",
+		[
+			"-c",
+			"if command -v mise >/dev/null; then mise which gitleaks; else command -v gitleaks; fi",
+		],
+		{ cwd: new URL("..", import.meta.url), encoding: "utf8" },
+	);
+	assert.equal(scanner.status, 0, scanner.stderr);
+	assert.ok(isAbsolute(scanner.stdout.trim()));
+	return scanner.stdout.trim();
+}
+
+it("scans commits beyond origin/main for the full gate", () => {
+	const binary = gitleaksBinary();
+	const scratch = mkdtempSync(join(tmpdir(), "checkboxes-unpushed-"));
+	try {
+		const root = join(scratch, "checkout");
+		const bin = join(scratch, "bin");
+		mkdirSync(bin, { recursive: true });
+		mkdirSync(root, { recursive: true });
+		copyFileSync(binary, join(bin, "gitleaks"));
+		const env = {
+			PATH: `${bin}:/usr/bin:/bin`,
+			HOME: join(scratch, "home"),
+			GIT_CONFIG_GLOBAL: "/dev/null",
+			GIT_CONFIG_NOSYSTEM: "1",
+			GIT_AUTHOR_NAME: "Fixture",
+			GIT_AUTHOR_EMAIL: "fixture@example.invalid",
+			GIT_COMMITTER_NAME: "Fixture",
+			GIT_COMMITTER_EMAIL: "fixture@example.invalid",
+		};
+		const git = (...args: string[]): string => {
+			const result = spawnSync("git", args, {
+				cwd: root,
+				env,
+				encoding: "utf8",
+			});
+			assert.equal(result.status, 0, result.stderr);
+			return result.stdout.trim();
+		};
+		const scan = () =>
+			spawnSync(
+				"bash",
+				["-c", 'source "$GATE_LIB"; gate_secrets_scan_unpushed'],
+				{
+					cwd: root,
+					env: {
+						...env,
+						GATE_LIB: join(
+							new URL("..", import.meta.url).pathname,
+							"gate/gate-lib.sh",
+						),
+					},
+					encoding: "utf8",
+				},
+			);
+		git("init", "-q");
+		writeFileSync(join(root, "readme.txt"), "clean\n");
+		git("add", "readme.txt");
+		git("commit", "-qm", "base");
+		git("update-ref", "refs/remotes/origin/main", git("rev-parse", "HEAD"));
+		const empty = scan();
+		assert.equal(empty.status, 0, empty.stderr);
+		assert.match(`${empty.stdout}${empty.stderr}`, /gitleaks \(range\)/u);
+		const token = [
+			"ghp",
+			createHash("sha256")
+				.update("unpushed fixture")
+				.digest("hex")
+				.slice(0, 36),
+		].join("_");
+		writeFileSync(join(root, "secret.txt"), token);
+		git("add", "secret.txt");
+		git("commit", "-qm", "leak");
+		const blocked = scan();
+		assert.equal(blocked.status, 1, blocked.stderr);
+		assert.ok(!`${blocked.stdout}${blocked.stderr}`.includes(token));
+		const tree = git("rev-parse", "HEAD^{tree}");
+		const base = git("rev-parse", "refs/remotes/origin/main");
+		const other = git("commit-tree", tree, "-p", base, "-m", "other parent");
+		const tip = git("rev-parse", "HEAD");
+		const octopus = git(
+			"commit-tree",
+			tree,
+			"-p",
+			base,
+			"-p",
+			tip,
+			"-p",
+			other,
+			"-m",
+			"three parents",
+		);
+		git("checkout", "-q", octopus);
+		const merge = scan();
+		assert.equal(merge.status, 1, merge.stderr);
+		assert.match(merge.stderr, /three or more parents/u);
+		git("update-ref", "-d", "refs/remotes/origin/main");
+		const missing = scan();
+		assert.equal(missing.status, 3, missing.stderr);
+		assert.match(missing.stderr, /refs\/remotes\/origin\/main/u);
+	} finally {
+		rmSync(scratch, { recursive: true, force: true });
+	}
+});
+
+it("places the scanners on the approved stages", () => {
+	const precommit = repoFile(".git-hooks/pre-commit");
+	const prepush = repoFile(".git-hooks/pre-push");
+	const gate = repoFile("gate/run.sh");
+	const lib = repoFile("gate/gate-lib.sh");
+	const ci = repoFile(".github/workflows/ci.yml");
+	const scanners = repoFile("scripts/security-scanners.sh");
+	assert.match(precommit, /gate_begin_commit "checkboxes"/u);
+	assert.match(lib, /gate_secrets_scan_staged/u);
+	assert.match(
+		lib,
+		/gitleaks git --no-banner --no-color --redact --verbose --pre-commit --staged/u,
+	);
+	assert.doesNotMatch(precommit, /gate_secrets_scan_unpushed/u);
+	assert.doesNotMatch(
+		precommit,
+		/security-scanners\.sh (semgrep|osv|checkov)/u,
+	);
+	assert.match(prepush, /gitleaks git/u);
+	assert.doesNotMatch(prepush, /semgrep|osv-scanner|checkov/u);
+	assert.match(
+		gate,
+		/run_step "gitleaks \(range\)" gate_secrets_scan_unpushed/u,
+	);
+	assert.match(
+		gate,
+		/run_step "semgrep" bash scripts\/security-scanners\.sh semgrep/u,
+	);
+	assert.match(
+		gate,
+		/run_step "osv-scanner" bash scripts\/security-scanners\.sh osv/u,
+	);
+	assert.match(
+		gate,
+		/run_step "checkov" bash scripts\/security-scanners\.sh checkov/u,
+	);
+	assert.ok(
+		lib.includes(
+			`--log-opts="--text --diff-merges=remerge --no-color --no-textconv \${range}"`,
+		),
+	);
+	assert.ok(lib.includes('range="refs/remotes/origin/main..HEAD"'));
+	assert.match(ci, /bash scripts\/security-scanners\.sh semgrep/u);
+	assert.match(ci, /bash scripts\/security-scanners\.sh osv/u);
+	assert.match(ci, /install_args: node uv gitleaks zizmor osv-scanner/u);
+	const gateText = [
+		ci,
+		precommit,
+		prepush,
+		gate,
+		lib,
+		scanners,
+		repoFile("package.json"),
+	].join("\n");
+	assert.doesNotMatch(gateText.toLowerCase(), /trivy/u);
+});
