@@ -1,14 +1,18 @@
 # Repository security checks
 
-CI and standalone use run the same OSV check:
+CI and the full local gate run the same OSV check:
 `scripts/security-scanners.sh osv`. It runs the osv-scanner that `mise.lock`
-pins and judges `package-lock.json`. Pre-push runs ranged gitleaks only;
-Semgrep and OSV are required in PR CI. Staged gitleaks and zizmor run in the
-commit hook, cfn-lint in the full gate (`npm run gate`). The `ci` job's range
-gitleaks scan covers what a pull request adds and each push to main. CI runs
-these scanners on pull requests. The required `ci` job waits for their
-`security` aggregate and fails before checkout or dependency installation unless
-every scanner succeeded. Failed, cancelled and skipped scans cannot satisfy `ci`.
+pins and judges `package-lock.json`. A commit runs offline staged gitleaks from
+`gate_begin_commit`. Pre-push runs ranged gitleaks only and does not run Semgrep
+or OSV-Scanner. `npm run gate` also runs Semgrep `p/default`, that OSV lockfile
+scan, a gitleaks range over `refs/remotes/origin/main..HEAD`, cfn-lint and
+Checkov on the CloudFormation template. Semgrep and OSV-Scanner fail closed when
+semgrep.dev or api.osv.dev cannot be reached, so they stay off the commit and
+push hooks. The `ci` job's range gitleaks scan covers what a pull request adds
+and each push to main. CI's security jobs run Semgrep and OSV-Scanner on pull
+requests. Trivy stays excluded. The required `ci` job waits for their `security`
+aggregate and fails before checkout or dependency installation unless every
+scanner succeeded. Failed, cancelled and skipped scans cannot satisfy `ci`.
 Pushes to main and manual CI runs keep their existing gate without repeating the
 pull request scans. This page records the dependency exceptions that check is
 allowed to accept.

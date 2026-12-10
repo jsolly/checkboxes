@@ -2,6 +2,9 @@
 ((BASH_VERSINFO[0] >= 5)) || { echo "✗ $0 requires Bash >= 5, not $BASH_VERSION. Fix: brew install bash; open a fresh shell and rerun repository setup." >&2; exit 1; }
 # The full gate for checkboxes (`npm run gate`; /ship and CI run it). The commit hook's fast checks
 # first, over the whole working tree (GATE_FULL=1 also lints every Markdown file), then the slow steps.
+# Semgrep and OSV-Scanner fail closed when semgrep.dev or api.osv.dev cannot be reached, so they run
+# here and in CI, not on the commit or push hooks. The gitleaks range is CI's pull-request selection
+# (refs/remotes/origin/main..HEAD). Checkov scans the CloudFormation template.
 # Each step runs once.
 set -euo pipefail
 
@@ -37,7 +40,12 @@ browser_step() { # browser_step "label" cmd [args...]: run_step unless the brows
 }
 
 # --- Slow steps (run_step: silent on green, full output + abort on red) ---
+# Semgrep and OSV-Scanner stay off the commit hook: both fail closed without their hosts.
+run_step "gitleaks (range)" gate_secrets_scan_unpushed
+run_step "semgrep" bash scripts/security-scanners.sh semgrep
+run_step "osv-scanner" bash scripts/security-scanners.sh osv
 run_step "cfn-lint" bash scripts/security-scanners.sh cfn-lint
+run_step "checkov" bash scripts/security-scanners.sh checkov
 browser_step "smoke scenario" npm run smoke:scenario-contract
 run_step "tests" npm test
 browser_step "browser tests" npm run test:browser

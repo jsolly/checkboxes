@@ -45,10 +45,11 @@ gate_enter_committing_tree() { # <shim path> [<hook arguments>…]: the hook is 
     }
 
     # === Pre-commit gate ============================================================
-# The commit hook runs the fast checks; `npm run gate` (gate/run.sh) adds the slow ones (tests,
-# browser checks, types, knip, build) before push, and GitHub Actions CI runs both as the server-side
-# backstop for anything a `git commit -n` bypass or a skipped merge/rebase lets past.
-# Semgrep and osv-scanner run in required PR security jobs and standalone scanner modes.
+# The commit hook runs the fast checks. `npm run gate` (gate/run.sh) adds the slow ones: a gitleaks
+# range over refs/remotes/origin/main..HEAD, Semgrep p/default, the OSV-Scanner lockfile scan, Checkov
+# on the CloudFormation template, then tests, browser checks, types, knip and the build. Semgrep and
+# OSV-Scanner stay off this fast path and off pre-push; both fail closed when semgrep.dev or
+# api.osv.dev cannot be reached. GitHub Actions CI runs the full gate and the Semgrep and OSV jobs.
 # Secrets, markdown-lint-on-change, docs-only fast path, banner + failure trap are
 # keyed off `git diff --cached` (the staged index). DEFINITIONS ONLY — no side
 # effects on source.
@@ -89,6 +90,31 @@ gate_secrets_scan_staged() {
     exit 1
   fi
   GIT_ATTR_SOURCE="$tree" gitleaks git --no-banner --no-color --redact --verbose --pre-commit --staged
+}
+
+# Full-gate range: commits on HEAD that refs/remotes/origin/main does not contain, the selection CI
+# uses for a pull request. Missing origin/main fails closed (status 3). Log options match that CI
+# scan (--text, remerge, no color, no textconv). Pre-push keeps its own per-ref selection, including
+# --root, and does not call this. A merge with three or more parents is refused: remerge shows
+# nothing for it, so a secret only that merge introduces would pass unread.
+gate_secrets_scan_unpushed() {
+  local range="refs/remotes/origin/main..HEAD" merges
+  git rev-parse -q --verify refs/remotes/origin/main >/dev/null || {
+    echo "✗ the range scan starts at refs/remotes/origin/main, which is missing. Fix: git fetch origin main:refs/remotes/origin/main" >&2
+    exit 3
+  }
+  echo "• gitleaks (range)"
+  gate_require_tools gitleaks || exit 1
+  merges="$(git rev-list --min-parents=3 "$range")" || {
+    echo "✗ gitleaks cannot list the commits of $range" >&2
+    exit 3
+  }
+  if [[ -n "$merges" ]]; then
+    echo "✗ gitleaks cannot read a merge with three or more parents in $range" >&2
+    exit 1
+  fi
+  gitleaks git --no-banner --no-color --redact --verbose \
+    --log-opts="--text --diff-merges=remerge --no-color --no-textconv ${range}"
 }
 
 # Markdown lint when any path on stdin (added/changed, one per line) is authored

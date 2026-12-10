@@ -3,8 +3,9 @@
 # Pre-commit for checkboxes: the fast checks only (gate-only — this hook does NOT deploy).
 #
 # Staged secret scan, markdown lint, bash floor, formatter/linter and workflow and YAML lints. The slow
-# steps (tests, browser checks, types, knip, build) run in `npm run gate` (gate/run.sh), which runs
-# this hook first; /ship and CI run that full gate. Vercel owns deployment after merge.
+# steps (gitleaks range, Semgrep, OSV-Scanner, Checkov, tests, browser checks, types, knip, build) run
+# in `npm run gate` (gate/run.sh), which runs this hook first; /ship and CI run that full gate. Semgrep
+# and OSV-Scanner stay off this fast path. Vercel owns deployment after merge.
 set -euo pipefail
 
 # shellcheck source=/dev/null

@@ -112,10 +112,14 @@ This repo owns `gate/gate-lib.sh` and `.git-hooks/`. Setup sets
 `core.hooksPath` to the relative `.git-hooks`, so Git runs each checkout's
 pre-commit and pre-push straight from its own working tree, linked worktrees
 included. Local agents are trusted: there is no hook snapshot, digest or approval
-step. Pre-commit runs the fast checks (staged gitleaks, lints, zizmor); `npm run
-gate` (`gate/run.sh`) adds the slow steps. Pre-push runs ranged gitleaks only.
-Semgrep and osv-scanner run in required PR CI, the backstop, and standalone
-scanner modes. See [development and release](docs/development.md#git-hooks).
+step. Pre-commit runs the fast checks (offline staged gitleaks from
+`gate_begin_commit`, lints, zizmor). `npm run gate` (`gate/run.sh`) adds the slow
+steps: a gitleaks range over `refs/remotes/origin/main..HEAD`, Semgrep `p/default`,
+the OSV-Scanner lockfile scan, Checkov on the CloudFormation template, then the
+rest of the gate. Pre-push runs ranged gitleaks only and does not run Semgrep or
+OSV-Scanner. Those two stay off the commit and push hooks because they fail closed
+when semgrep.dev or api.osv.dev cannot be reached; the full gate and CI's security
+jobs run them. Trivy stays excluded. See [development and release](docs/development.md#git-hooks).
 
 ## Configuration
 

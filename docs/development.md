@@ -74,20 +74,27 @@ committing tree's own hook of the same name, so a commit always gates the tree i
 commits. A change to a hook or `gate/gate-lib.sh` takes effect on the next
 commit, with nothing to approve or reinstall.
 
-Pre-commit runs only the fast checks: the staged gitleaks scan, markdown lint of
+Pre-commit runs only the fast checks: the staged gitleaks scan (`gitleaks git
+--pre-commit --staged`, offline, from `gate_begin_commit`), markdown lint of
 staged Markdown, the Bash floor, Biome, yamllint, actionlint and zizmor. `npm run
 gate` (`gate/run.sh`) runs those over the working tree, linting every Markdown
-file, then the slow steps: cfn-lint, the smoke scenario contract, the tests, the
-browser tests, `astro check`, knip, the build and the setup tests. Run it before push;
-CI's `ci` job runs it too.
+file, then the slow steps: a gitleaks range over `refs/remotes/origin/main..HEAD`
+(`gate_secrets_scan_unpushed`, the same log options as CI's pull-request scan),
+Semgrep `p/default`, OSV-Scanner's lockfile scan, cfn-lint, Checkov on
+`config/aws/static-assets/template.json`, the smoke scenario contract, the tests,
+the browser tests, `astro check`, knip, the build and the setup tests. Run it
+before push; CI's `ci` job runs it too.
 
-Pre-push runs pinned gitleaks over each outgoing ref range. New branches require a
-fetched `origin/main`; deletions and empty ranges need no history scan. A missing
-scanner, unreadable range or finding blocks the push. Semgrep and osv-scanner run
-in required PR CI and can be run manually through `scripts/security-scanners.sh`.
-Pre-push needs neither scanner nor a network probe. Reviewed OSV exceptions are
-recorded in [security scanning](security-scanning.md). CI is the backstop for
-everything the hooks check.
+Pre-push runs pinned gitleaks over each outgoing ref range and does not run
+Semgrep, OSV-Scanner or Checkov. New branches require a fetched `origin/main`;
+deletions and empty ranges need no history scan. A missing scanner, unreadable
+range or finding blocks the push. Semgrep needs semgrep.dev and OSV-Scanner needs
+api.osv.dev. Both fail closed when those hosts cannot be reached, so the commit
+hook and pre-push stay offline. The full gate and CI's security jobs run both
+scans and fail when a host is unreachable; they never skip the scan. Trivy stays
+excluded. Reviewed OSV exceptions are recorded in
+[security scanning](security-scanning.md). CI is the backstop for everything the
+hooks check.
 
 Never check out or execute third-party/fork PR code in a trusted clone; review its
 diff through GitHub. Use a separate disposable environment when execution of
