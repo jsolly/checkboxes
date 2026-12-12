@@ -90,8 +90,9 @@ Semgrep, OSV-Scanner or Checkov. New branches require a fetched `origin/main`;
 deletions and empty ranges need no history scan. A missing scanner, unreadable
 range or finding blocks the push. Semgrep needs semgrep.dev and OSV-Scanner needs
 api.osv.dev. Both fail closed when those hosts cannot be reached, so the commit
-hook and pre-push stay offline. The full gate and CI's security jobs run both
-scans and fail when a host is unreachable; they never skip the scan. Trivy stays
+hook and pre-push stay offline. The full gate (run locally and inside the
+single required `ci` job) runs both scans and fails when a host is unreachable;
+it never skips the scan. Trivy stays
 excluded. Reviewed OSV exceptions are recorded in
 [security scanning](security-scanning.md). CI is the backstop for everything the
 hooks check.
@@ -111,7 +112,7 @@ checks using its existing authenticated GitHub session. Keep held PRs in draft
 and preserve their existing auto-merge state. A ready, same-repository self PR
 into `main` can use native squash auto-merge. Before arming or merging, verify
 with the merging connection that the base branch actively requires GitHub
-Actions `ci` and `security` (integration ID 15368), the repository allows
+Actions `ci` (integration ID 15368), the repository allows
 squash and auto-merge, and every applicable active ruleset reports
 `current_user_can_bypass: never`. If this evidence is missing or unreadable,
 leave the PR open and report the blocker. If the connection cannot arm
@@ -119,8 +120,8 @@ auto-merge for the exact head, wait for green checks and use a squash merge
 pinned to that head instead.
 
 Before a direct merge, read the actual GitHub Actions workflow runs and jobs for
-the current PR and head. Require the latest relevant CI attempt's `ci` and
-`security` jobs to succeed; matching check names or a success from another SHA
+the current PR and head. Require the latest relevant CI attempt's `ci`
+job to succeed; matching check names or a success from another SHA
 are insufficient. Missing, failed, cancelled, skipped or incomplete jobs hold
 the merge. Re-read the PR's draft state, head and target branch before merging;
 if the head or target changed, repeat the checks. A head-pinned merge must reject

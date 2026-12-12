@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 ((BASH_VERSINFO[0] >= 5)) || { echo "✗ $0 requires Bash >= 5, not $BASH_VERSION. Fix: brew install bash; open a fresh shell and rerun repository setup." >&2; exit 1; }
-# Pinned scanners for the gate, standalone use and security CI.
+# Pinned scanners for the gate and standalone use.
 # zizmor, osv-scanner and uv are .mise.toml pins, run from PATH (mise's shims locally,
 # mise-action's install directories in CI). Semgrep, cfn-lint and Checkov are PyPI packages pinned
 # here and run through the pinned uv. Checkov is CloudFormation-only.

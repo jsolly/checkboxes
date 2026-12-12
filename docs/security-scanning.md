@@ -9,12 +9,9 @@ scan, a gitleaks range over `refs/remotes/origin/main..HEAD`, cfn-lint and
 Checkov on the CloudFormation template. Semgrep and OSV-Scanner fail closed when
 semgrep.dev or api.osv.dev cannot be reached, so they stay off the commit and
 push hooks. The `ci` job's range gitleaks scan covers what a pull request adds
-and each push to main. CI's security jobs run Semgrep and OSV-Scanner on pull
-requests. Trivy stays excluded. The required `ci` job waits for their `security`
-aggregate and fails before checkout or dependency installation unless every
-scanner succeeded. Failed, cancelled and skipped scans cannot satisfy `ci`.
-Pushes to main and manual CI runs keep their existing gate without repeating the
-pull request scans. This page records the dependency exceptions that check is
+and each push to main, and then `npm run gate` runs Semgrep, OSV-Scanner,
+zizmor, cfn-lint and Checkov inside that same required `ci` job. Trivy stays
+excluded. This page records the dependency exceptions that check is
 allowed to accept.
 
 ## How an exception works
@@ -24,7 +21,7 @@ ignore file, including `osv-scanner.toml`, is not read, so a branch cannot hide
 an advisory by suppressing the scanner. Every finding is printed. The command
 exits 0 only when each finding matches one reviewed disposition. Any other
 finding, a malformed report, or a scanner failure fails the command and the
-CI scanner job, which blocks required `ci`. The CI scanner job never skips it.
+required `ci` job. The gate never skips it.
 
 A disposition is one advisory on one exact package version. It records the
 lockfile path, the registry URL and the integrity. A version bump, a new install
