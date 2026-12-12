@@ -1,5 +1,8 @@
 # Checkboxes.xyz
 
+> [!NOTE]
+> **Archived:** This repository is a read-only public archive and is no longer actively maintained or accepting pull requests. The live site remains up at [www.checkboxes.xyz](https://www.checkboxes.xyz).
+
 A collection of checkbox implementations using different frameworks and approaches.
 
 ## Features
@@ -45,9 +48,9 @@ Bundle sizes and Code Complexity are always measured. Vibe Complexity requires a
 GEMINI_API_KEY=your_key_here
 ```
 
-## Contributing
+## Adding a New Framework Implementation (Forks)
 
-### Adding a New Framework Implementation
+This repository is archived and no longer accepts pull requests. If you fork the project, follow these steps to add another framework:
 
 1. **Create Framework Files**
    - Create a new directory in `src/components` with your framework name
@@ -135,7 +138,7 @@ GEMINI_API_KEY=your_key_here
      npm run generate-stats
      ```
 
-At this point, you could open a PR. For full framework integration, see the [Astro Framework Integration Guide](https://docs.astro.build/en/guides/integrations-guide/). This usually involves modifying the `config/app/astro.ts` file to add the framework and its configuration.
+At this point, your fork has the new framework wired in. For full framework integration, see the [Astro Framework Integration Guide](https://docs.astro.build/en/guides/integrations-guide/). This usually involves modifying the `config/app/astro.ts` file to add the framework and its configuration.
 
 If you want to generate performance metrics for your new implementation, see the [Generate performance metrics](#generate-performance-metrics) section.
 
@@ -218,7 +221,7 @@ The metrics are normalized using z-scores to provide relative performance indica
 
 ## Production
 
-The site deploys through Vercel's Git integration when a CI-approved PR merges to `main`. Only pushed branches named `preview/**` build a Vercel Preview; every other branch builds nothing.
+The site is hosted as a static build on Vercel and remains live after archiving.
 
 Live site: [www.checkboxes.xyz](https://www.checkboxes.xyz)
 
