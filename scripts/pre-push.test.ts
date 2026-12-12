@@ -14,18 +14,7 @@ import { isAbsolute, join } from "node:path";
 import { test as it } from "vitest";
 
 it("pre-push scans outgoing commits for secrets without dependency scanners or probes", () => {
-	const detectedBash = spawnSync(
-		"bash",
-		["-c", "(( BASH_VERSINFO[0] >= 5 )) && printf '%s\\n' \"$BASH\""],
-		{ encoding: "utf8" },
-	);
-	assert.equal(
-		detectedBash.status,
-		0,
-		"The invoking environment must provide Bash >= 5",
-	);
-	const supportedBash = detectedBash.stdout.trim();
-	assert.ok(isAbsolute(supportedBash));
+	const supportedBash = supportedBashBinary();
 	const scratch = mkdtempSync(join(tmpdir(), "checkboxes-pre-push-"));
 	try {
 		const root = join(scratch, "checkout");
@@ -233,8 +222,25 @@ function gitleaksBinary(): string {
 	return scanner.stdout.trim();
 }
 
+function supportedBashBinary(): string {
+	const detectedBash = spawnSync(
+		"bash",
+		["-c", "(( BASH_VERSINFO[0] >= 5 )) && printf '%s\\n' \"$BASH\""],
+		{ encoding: "utf8" },
+	);
+	assert.equal(
+		detectedBash.status,
+		0,
+		"The invoking environment must provide Bash >= 5",
+	);
+	const supportedBash = detectedBash.stdout.trim();
+	assert.ok(isAbsolute(supportedBash));
+	return supportedBash;
+}
+
 it("scans commits beyond origin/main for the full gate", () => {
 	const binary = gitleaksBinary();
+	const bash = supportedBashBinary();
 	const scratch = mkdtempSync(join(tmpdir(), "checkboxes-unpushed-"));
 	try {
 		const root = join(scratch, "checkout");
@@ -263,7 +269,7 @@ it("scans commits beyond origin/main for the full gate", () => {
 		};
 		const scan = () =>
 			spawnSync(
-				"bash",
+				bash,
 				["-c", 'source "$GATE_LIB"; gate_secrets_scan_unpushed'],
 				{
 					cwd: root,
@@ -335,6 +341,14 @@ it("places the scanners on the approved stages", () => {
 	const ci = repoFile(".github/workflows/ci.yml");
 	const scanners = repoFile("scripts/security-scanners.sh");
 	assert.match(precommit, /gate_begin_commit "checkboxes"/u);
+	assert.match(
+		precommit,
+		/run_step "zizmor" bash scripts\/security-scanners\.sh zizmor/u,
+	);
+	assert.match(
+		gate,
+		/GATE_FULL=1 FLEET_DOC_FAST=0 bash \.git-hooks\/pre-commit/u,
+	);
 	assert.match(lib, /gate_secrets_scan_staged/u);
 	assert.match(
 		lib,
@@ -361,6 +375,10 @@ it("places the scanners on the approved stages", () => {
 	);
 	assert.match(
 		gate,
+		/run_step "cfn-lint" bash scripts\/security-scanners\.sh cfn-lint/u,
+	);
+	assert.match(
+		gate,
 		/run_step "checkov" bash scripts\/security-scanners\.sh checkov/u,
 	);
 	assert.ok(
@@ -369,9 +387,13 @@ it("places the scanners on the approved stages", () => {
 		),
 	);
 	assert.ok(lib.includes('range="refs/remotes/origin/main..HEAD"'));
-	assert.match(ci, /bash scripts\/security-scanners\.sh semgrep/u);
-	assert.match(ci, /bash scripts\/security-scanners\.sh osv/u);
+	assert.match(ci, /run: npm run gate/u);
 	assert.match(ci, /install_args: node uv gitleaks zizmor osv-scanner/u);
+	assert.doesNotMatch(ci, /\blabeled\b|ow-ci|Deferred validation|ci-deferred/u);
+	assert.doesNotMatch(
+		ci,
+		/^\s+(security|semgrep|osv-scanner|zizmor|cfn-lint):\s*$/mu,
+	);
 	const gateText = [
 		ci,
 		precommit,

@@ -49,7 +49,7 @@ gate_enter_committing_tree() { # <shim path> [<hook arguments>…]: the hook is 
 # range over refs/remotes/origin/main..HEAD, Semgrep p/default, the OSV-Scanner lockfile scan, Checkov
 # on the CloudFormation template, then tests, browser checks, types, knip and the build. Semgrep and
 # OSV-Scanner stay off this fast path and off pre-push; both fail closed when semgrep.dev or
-# api.osv.dev cannot be reached. GitHub Actions CI runs the full gate and the Semgrep and OSV jobs.
+# api.osv.dev cannot be reached. GitHub Actions CI runs the full gate inside the single `ci` job.
 # Secrets, markdown-lint-on-change, docs-only fast path, banner + failure trap are
 # keyed off `git diff --cached` (the staged index). DEFINITIONS ONLY — no side
 # effects on source.

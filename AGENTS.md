@@ -14,8 +14,9 @@ Production verification follows Vercel READY and the public checkbox behavior sm
 
 Local gate before push: `npm run gate`.
 
-The required `ci` job waits for every pull request security scanner. A failed,
-cancelled or skipped security scanner fails `ci` before dependency installation.
+The single required `ci` job runs the range secrets scan, `npm run gate`
+(including Semgrep, OSV-Scanner, zizmor, cfn-lint, and Checkov), and the
+accessibility audit.
 
 ## Vercel Previews
 
@@ -98,13 +99,11 @@ Canonical contract: [local CI helper](scripts/ci-verified-tree.sh).
 
 ## Dependabot CI
 
-Dependabot pull requests run the same required `ci` job as every other pull
-request on `opened`, `synchronize`, and `reopened`. That job is the secrets
-scan, the complete repository gate, and the accessibility audit. A `labeled`
-event runs that job only when the added label is `ow-ci`; every other label
-defers and reports `ci-deferred`, which cannot satisfy the required `ci` check.
-Do not apply `ow-ci` in place of those events. Skipped or absent checks never
-authorize a dependency merge.
+Dependabot pull requests run the same single required `ci` job as every other
+pull request on `opened`, `synchronize`, and `reopened`. That job is the secrets
+scan, the complete repository gate (including every security scanner), and the
+accessibility audit. There is no `labeled` deferral or `ow-ci` label gate.
+Skipped or absent checks never authorize a dependency merge.
 
 ## Git hooks
 
@@ -118,8 +117,8 @@ steps: a gitleaks range over `refs/remotes/origin/main..HEAD`, Semgrep `p/defaul
 the OSV-Scanner lockfile scan, Checkov on the CloudFormation template, then the
 rest of the gate. Pre-push runs ranged gitleaks only and does not run Semgrep or
 OSV-Scanner. Those two stay off the commit and push hooks because they fail closed
-when semgrep.dev or api.osv.dev cannot be reached; the full gate and CI's security
-jobs run them. Trivy stays excluded. See [development and release](docs/development.md#git-hooks).
+when semgrep.dev or api.osv.dev cannot be reached; the full gate (run locally
+and inside the `ci` job) runs them. Trivy stays excluded. See [development and release](docs/development.md#git-hooks).
 
 ## Configuration
 

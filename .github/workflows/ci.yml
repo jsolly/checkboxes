@@ -1,21 +1,15 @@
 name: CI
-run-name: >-
-  ${{ (github.event_name != 'pull_request' ||
-  github.event.action != 'labeled' ||
-  github.event.label.name == 'ow-ci') && format('{0} validation', github.workflow) || 'Deferred validation' }}
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled]
+    types: [opened, synchronize, reopened]
   push:
     branches: [main]
   workflow_dispatch:
 
 concurrency:
   group: >-
-    ${{ (github.event_name != 'pull_request' ||
-    github.event.action != 'labeled' ||
-    github.event.label.name == 'ow-ci') && format('ci-{0}-{1}-{2}', github.workflow, github.event.pull_request.number || github.ref, github.event_name) || format('deferred-{0}', github.run_id) }}
+    ${{ format('ci-{0}-{1}-{2}', github.workflow, github.event.pull_request.number || github.ref, github.event_name) }}
   cancel-in-progress: true
 
 permissions:
@@ -24,33 +18,19 @@ permissions:
   pull-requests: read
 
 jobs:
-  # Open, synchronize, and reopen run the required `ci` job for every author,
-  # including Dependabot. A labeled event runs it only when the label is
-  # `ow-ci`; any other label defers. Deferred jobs use name `ci-deferred` so a
-  # skipped required `ci` check cannot look green.
+  # One required `ci` job runs the secrets range scan, the complete repository
+  # gate (including Semgrep, OSV-Scanner, zizmor, cfn-lint and Checkov), and the
+  # accessibility audit for every author, including Dependabot.
   ci:
-    needs: [security]
-    name: >-
-      ${{ (github.event_name != 'pull_request' ||
-      github.event.action != 'labeled' ||
-      github.event.label.name == 'ow-ci') && 'ci' || 'ci-deferred' }}
-    if: >-
-      always() && (github.event_name != 'pull_request' ||
-      github.event.action != 'labeled' ||
-      github.event.label.name == 'ow-ci')
+    name: ci
     runs-on: ubuntu-24.04-arm
     steps:
-      - name: Require pull request security scans
-        if: github.event_name == 'pull_request'
-        env:
-          SECURITY: ${{ needs.security.result }}
-        run: test "$SECURITY" = success
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           persist-credentials: false
-      # Only the security result guard and checkout run before the scan. Keep dependency
-      # scripts after it: they could rewrite the git config, PATH or scan environment.
+      # Only checkout runs before the scan. Keep dependency scripts after it:
+      # they could rewrite the git config, PATH or scan environment.
       - name: Secrets scan (range)
         shell: bash
         env:
@@ -198,166 +178,3 @@ jobs:
           path: ${{ runner.temp }}/ci-tree-${{ github.job }}.txt
           if-no-files-found: error
           retention-days: 7
-
-  semgrep:
-    permissions:
-      contents: read
-    if: >-
-      github.event_name == 'pull_request' &&
-      (github.event.action != 'labeled' || github.event.label.name == 'ow-ci')
-    name: semgrep
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 20
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      # uv installs the pinned Semgrep CLI.
-      - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
-        with:
-          version: 2026.9.12
-          add_shims_to_path: false
-          # A restored tool cache is unverified, so every run installs from the locked releases.
-          cache: false
-          install_args: uv
-      # mise-action exports MISE_GITHUB_TOKEN to every later step; the next step clears it before any
-      # later step runs repository scripts. mise-action itself evaluates the checked-out .mise.toml while
-      # the job token is set (on a fork PR, the fork's file), so never give a job that runs it a write
-      # scope or id-token: write.
-      - name: Clear mise's GitHub token
-        run: echo "MISE_GITHUB_TOKEN=" >> "$GITHUB_ENV"
-      - name: Semgrep p/default
-        run: bash scripts/security-scanners.sh semgrep
-
-  osv-scanner:
-    permissions:
-      contents: read
-    if: >-
-      github.event_name == 'pull_request' &&
-      (github.event.action != 'labeled' || github.event.label.name == 'ow-ci')
-    name: osv-scanner
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 15
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
-        with:
-          version: 2026.9.12
-          add_shims_to_path: false
-          # A restored tool cache is unverified, so every run installs from the locked releases.
-          cache: false
-          install_args: osv-scanner
-      # mise-action exports MISE_GITHUB_TOKEN to every later step; the next step clears it before any
-      # later step runs repository scripts. mise-action itself evaluates the checked-out .mise.toml while
-      # the job token is set (on a fork PR, the fork's file), so never give a job that runs it a write
-      # scope or id-token: write.
-      - name: Clear mise's GitHub token
-        run: echo "MISE_GITHUB_TOKEN=" >> "$GITHUB_ENV"
-      - name: Scan package-lock.json
-        run: bash scripts/security-scanners.sh osv
-
-  zizmor:
-    permissions:
-      contents: read
-    if: >-
-      github.event_name == 'pull_request' &&
-      (github.event.action != 'labeled' || github.event.label.name == 'ow-ci')
-    name: zizmor
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 10
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
-        with:
-          version: 2026.9.12
-          add_shims_to_path: false
-          # A restored tool cache is unverified, so every run installs from the locked releases.
-          cache: false
-          install_args: zizmor
-      # mise-action exports MISE_GITHUB_TOKEN to every later step; the next step clears it before any
-      # later step runs repository scripts. mise-action itself evaluates the checked-out .mise.toml while
-      # the job token is set (on a fork PR, the fork's file), so never give a job that runs it a write
-      # scope or id-token: write.
-      - name: Clear mise's GitHub token
-        run: echo "MISE_GITHUB_TOKEN=" >> "$GITHUB_ENV"
-      - name: Offline GitHub Actions audit
-        run: bash scripts/security-scanners.sh zizmor
-
-  cfn-lint:
-    permissions:
-      contents: read
-    if: >-
-      github.event_name == 'pull_request' &&
-      (github.event.action != 'labeled' || github.event.label.name == 'ow-ci')
-    name: cfn-lint
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 10
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      # uv runs the pinned cfn-lint.
-      - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
-        with:
-          version: 2026.9.12
-          add_shims_to_path: false
-          # A restored tool cache is unverified, so every run installs from the locked releases.
-          cache: false
-          install_args: uv
-      # mise-action exports MISE_GITHUB_TOKEN to every later step; the next step clears it before any
-      # later step runs repository scripts. mise-action itself evaluates the checked-out .mise.toml while
-      # the job token is set (on a fork PR, the fork's file), so never give a job that runs it a write
-      # scope or id-token: write.
-      - name: Clear mise's GitHub token
-        run: echo "MISE_GITHUB_TOKEN=" >> "$GITHUB_ENV"
-      - name: Lint the static media template
-        run: bash scripts/security-scanners.sh cfn-lint
-
-  # The required ci job waits for this aggregate security check.
-  # Fail even when a scanner was skipped, cancelled or failed.
-  security:
-    permissions:
-      contents: read
-    name: security
-    needs: [semgrep, osv-scanner, zizmor, cfn-lint]
-    if: >-
-      always() && github.event_name == 'pull_request' &&
-      (github.event.action != 'labeled' || github.event.label.name == 'ow-ci')
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 5
-    steps:
-      - name: Require every scanner to succeed
-        env:
-          SEMGREP: ${{ needs.semgrep.result }}
-          OSV_SCANNER: ${{ needs['osv-scanner'].result }}
-          ZIZMOR: ${{ needs.zizmor.result }}
-          CFN_LINT: ${{ needs['cfn-lint'].result }}
-        run: |
-          set -euo pipefail
-          failed=0
-          for pair in \
-            "semgrep:${SEMGREP}" \
-            "osv-scanner:${OSV_SCANNER}" \
-            "zizmor:${ZIZMOR}" \
-            "cfn-lint:${CFN_LINT}"
-          do
-            name="${pair%%:*}"
-            result="${pair#*:}"
-            printf '%s %s\n' "$name" "$result"
-            if [[ "$result" != success ]]; then
-              failed=1
-            fi
-          done
-          if [[ "$failed" -ne 0 ]]; then
-            echo "security: a scanner did not succeed"
-            exit 1
-          fi
-          echo "security: every scanner succeeded"
